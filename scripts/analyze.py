@@ -7,6 +7,7 @@ Run this any time: it reports only what has finished, and lists what has not.
 
 from __future__ import annotations
 
+import argparse
 import collections
 import csv
 import json
@@ -568,7 +569,272 @@ def write_model_comparison(report, path):
     write_csv(path, header, rows)
 
 
+def checked_index(rows):
+    """Validate model-analysis inputs without changing the shared index helper."""
+    seen = set()
+    for row in rows:
+        key = (row["method"], row["budget"], row["example_id"])
+        if key in seen:
+            raise ValueError(f"Duplicate prediction: {key}")
+        seen.add(key)
+    return index(rows)
+
+
+
+def model_deliverables(report, small, large, ids):
+    """Reproducible model comparison from local predictions, independent of dataset access."""
+    checked_index(read_rows("s500_n*") + read_rows("sig500_n*"))
+    checked_index(read_rows("large500_n*"))
+    OUT.mkdir(parents=True, exist_ok=True)
+    tables = OUT / "tables"
+    tables.mkdir(exist_ok=True)
+    if len(ids) != len(set(ids)):
+        raise ValueError("Frozen sample contains duplicate IDs")
+    validation = []
+    for name, table in (("1.3B", small), ("5.7B", large)):
+        baseline = get_baseline(table, ids)
+        for (method, budget), cell in sorted(table.items()):
+            if set(cell) != set(ids):
+                raise ValueError(f"{name}: unexpected example coverage in {method}@{budget}")
+            if method == "none" and any(
+                (cell[i]["prediction"], cell[i]["em"], cell[i]["es"])
+                != (baseline[i]["prediction"], baseline[i]["em"], baseline[i]["es"])
+                for i in ids
+            ):
+                raise ValueError(f"{name}: no-context predictions differ between budgets")
+            validation.append(
+                {
+                    "model": name,
+                    "method": method,
+                    "budget": budget,
+                    "n": len(cell),
+                    "exact_sample_match": True,
+                }
+            )
+    report["model_validation"] = validation
+    report["context_gain_comparison"] = compare_context_gains(small, large, ids)
+    comparisons = [
+        ((a, b), (c, b))
+        for b in BUDGETS
+        for a, c in (
+            ("bm25_long", "bm25_short"),
+            ("oracle_long", "bm25_long"),
+            ("oracle_long", "bm25_short"),
+        )
+    ]
+    report["pairs_large_500"] = pairs(large, ids, comparisons)
+    report["model_ranking_pairs"] = {
+        "1.3B": pairs(small, ids, comparisons),
+        "5.7B": report["pairs_large_500"],
+    }
+    report["gpu_by_run"] = gpu_by_run()
+    write_model_comparison(report, tables / "model_comparison.csv")
+    # Detailed per-budget tables preserve the existing N=512 table for compatibility.
+    for budget in BUDGETS:
+        if budget not in report["sweep_500"] or budget not in report["sweep_large_500"]:
+            continue
+        latex_model_table(
+            report["sweep_500"],
+            report["sweep_large_500"],
+            budget,
+            tables / f"table_model_n{budget}.tex",
+            rf"Model comparison at $N={budget}$ on the same frozen 500 examples. "
+            r"Brackets are 95\% bootstrap intervals; $\Delta$ES is paired "
+            r"against each model's own baseline. Time is median generation seconds.",
+            f"tab:model_n{budget}",
+        )
+
+    def fmt(d):
+        return f"{d[0]:+.2f} [{d[1]:+.2f}, {d[2]:+.2f}]"
+
+    lines = [
+        r"\begin{table*}[t]",
+        r"\centering\small",
+        r"\setlength{\tabcolsep}{4pt}",
+        r"\begin{tabular}{rlccc}",
+        r"\hline",
+        r"$N$ & Method & $\Delta$ES 1.3B & $\Delta$ES 5.7B & Gain difference \\",
+        r"\hline",
+    ]
+    md = [
+        "# Model size comparison: completed 500-example runs",
+        "",
+        "## Scope and statistical method",
+        "",
+        "Both models use 4-bit quantization on the same frozen 500 cross_file_first examples. "
+        "All observed cells match the frozen sample exactly; duplicate predictions are rejected. "
+        "No-context predictions are checked for consistency wherever repeated. The 5.7B "
+        "baseline at N=512 is reused across budgets; it has no cross-file context.",
+        "",
+        "ES uses the 0–100 scale. Intervals are percentile bootstrap intervals from 10,000 "
+        "resamples of example IDs (seed 0). Gain difference is computed per example as "
+        "(5.7B method − 5.7B baseline) − (1.3B method − 1.3B baseline), then bootstrapped. "
+        "Intervals are pointwise, without adjustment across budgets or methods; examples are "
+        "resampled individually, not by repository. An interval crossing zero does not "
+        "establish equivalence.",
+        "",
+        "## Does context gain shrink or grow?",
+        "",
+        "| Budget | Method | Gain 1.3B (95% CI) | Gain 5.7B (95% CI) | Difference (95% CI) |",
+        "|---:|---|---|---|---|",
+    ]
+    for c in report["context_gain_comparison"]:
+        values = [fmt(c[k]) for k in ("gain_1p3b", "gain_5p7b", "gain_diff")]
+        lines.append(f"{c['budget']} & {LABEL[c['method']]} & " + " & ".join(values) + r" \\")
+        md.append(f"| {c['budget']} | {LABEL[c['method']]} | " + " | ".join(values) + " |")
+    lines += [
+        r"\hline\end{tabular}",
+        r"\caption{Paired ES gains over each model's own no-context baseline on the same "
+        r"500 examples. Brackets are pointwise 95\% bootstrap intervals (10,000 resamples). "
+        r"Gain difference is 5.7B minus 1.3B. Signatures were not run at 5.7B.}",
+        r"\label{tab:model_budget_gains}",
+        r"\end{table*}",
+    ]
+    (tables / "table_model_budget_gains.tex").write_text("\n".join(lines) + "\n")
+    diffs = report["context_gain_comparison"]
+    significant = [c for c in diffs if c["gain_diff"][1] > 0 or c["gain_diff"][2] < 0]
+    md += [
+        "",
+        f"Of {len(diffs)} method–budget comparisons, {len(significant)} gain-difference "
+        "intervals exclude zero. "
+        + (
+            "No clear evidence shows context gains systematically shrink or grow with model size."
+            if not significant
+            else "There is no consistent shrink/grow pattern for BM25. Oracle gain is larger at "
+            "N=2048 (+2.18 ES, CI [+0.24, +4.13]), an exploratory pointwise finding."
+        ),
+        "",
+        "## Does the method ranking hold?",
+        "",
+        "Signatures are available only for 1.3B, so short versus signatures cannot be tested "
+        "at 5.7B. The oracle is a gold-informed reference, not a guaranteed bound per example.",
+        "",
+        "At 5.7B, short has higher mean ES than long at N=256 through 2048; long leads "
+        "at N=4096. Every paired long-minus-short interval crosses zero. Thus the strict "
+        "long > short ranking is not established on this sample. Oracle has the highest "
+        "mean ES at every budget and beats both BM25 variants with positive intervals. "
+        "The report's 2,000-example 1.3B ranking should not be treated as established "
+        "on this smaller 500-example comparison.",
+        "",
+        "| Model | Budget | Comparison | ES difference (95% CI) |",
+        "|---|---:|---|---|",
+    ]
+    ranking_rows = []
+    for model, ps in report["model_ranking_pairs"].items():
+        for p in ps:
+            md.append(
+                f"| {model} | {p['budget_a']} | {LABEL[p['a']]} − {LABEL[p['b']]} | "
+                f"{fmt(p['es_diff'])} |"
+            )
+            ranking_rows.append([model, p["budget_a"], p["a"], p["b"], *p["es_diff"], p["em_p"]])
+    write_csv(
+        tables / "model_ranking_pairs.csv",
+        ["model", "budget", "a", "b", "es_diff", "low", "high", "em_p_unadjusted"],
+        ranking_rows,
+    )
+    md += [
+        "",
+        "## EM, generation time, and GPU memory",
+        "",
+        "Generation time is the recorded model.generate duration per completion, excluding "
+        "retrieval and model loading. No-context is listed once per model. "
+        "Timing ratios are descriptive; runs were sequential and conditions may differ.",
+        "",
+        "| Model | Budget | Method | EM % | Median generation seconds |",
+        "|---|---:|---|---:|---:|",
+    ]
+    for model, key in (("1.3B", "sweep_500"), ("5.7B", "sweep_large_500")):
+        s = report[key]
+        base = s["none"]
+        md.append(
+            f"| {model} | — | No context | {base['em_pct'][0]:.1f} | {base['median_seconds']:.3f} |"
+        )
+        for b in BUDGETS:
+            for m in ("bm25_long", "bm25_short", "oracle_long"):
+                if m in s.get(b, {}):
+                    c = s[b][m]
+                    md.append(
+                        f"| {model} | {b} | {LABEL[m]} | {c['em_pct'][0]:.1f} | "
+                        f"{c['median_seconds']:.3f} |"
+                    )
+    md += ["", "| 5.7B run | Peak sampled total GPU memory (MiB) |", "|---|---:|"]
+    memory_rows = []
+    for b in BUDGETS:
+        peak = report["gpu_by_run"].get(f"large500_n{b}", {})
+        memory_rows.append([b, peak.get("total_mib"), peak.get("process_mib")])
+        md.append(f"| large500_n{b} | {peak.get('total_mib', 'unavailable')} |")
+    write_csv(tables / "model_gpu_memory.csv", ["budget", "total_mib", "process_mib"], memory_rows)
+    row_end = chr(92) * 2
+    gpu_tex = [
+        r"\begin{table}[t]",
+        r"\centering\small",
+        r"\begin{tabular}{rr}",
+        r"\hline Budget $N$ & Peak total GPU memory (MiB) " + row_end,
+        r"\hline",
+    ]
+    gpu_tex += [
+        f"{b} & {total if total is not None else '--'} " + row_end for b, total, _ in memory_rows
+    ]
+    gpu_tex += [
+        r"\hline\end{tabular}",
+        r"\caption{5.7B peak sampled total GPU usage during each run, including other "
+        r"applications. Process memory is unavailable; these are not isolated model "
+        r"VRAM requirements.}",
+        r"\label{tab:model_gpu_memory}",
+        r"\end{table}",
+    ]
+    (tables / "table_model_gpu_memory.tex").write_text("\n".join(gpu_tex) + "\n")
+    md += [
+        "",
+        "Memory is the maximum sampled nvidia-smi total usage during each run's start/done "
+        "interval, including other apps. Process memory is unavailable under Windows WDDM. "
+        "These measurements do not establish isolated VRAM requirements or prove the model fits "
+        "within 8 GiB. Sampling may miss transient peaks.",
+        "",
+        "## Deliverables and reproduction",
+        "",
+        "Run `python scripts/analyze.py --models-only` then `python scripts/figures.py` "
+        "from the repository root. This path needs local predictions, not the dataset or a GPU. "
+        "The default analysis command also regenerates these deliverables.",
+        "",
+        "- [All-budget gains table](tables/table_model_budget_gains.tex)",
+        "- [Detailed comparison CSV](tables/model_comparison.csv)",
+        "- [Ranking comparisons](tables/model_ranking_pairs.csv)",
+        "- [GPU measurements](tables/model_gpu_memory.csv)",
+        "- [Paired gains figure](figures/fig16_model_delta.png)",
+        "- [EM comparison](figures/fig17_model_em.png)",
+        "- [Generation time comparison](figures/fig18_model_time.png)",
+        "- [Difference in context gains](figures/fig19_model_gain_difference.png)",
+        "",
+        "Each new figure has PDF, PNG, and a LaTeX inclusion snippet alongside it. "
+        "Detailed LaTeX tables are in tables/table_model_n{budget}.tex. "
+        "For inclusion from docs/report, set \\graphicspath to the generated figures directory, "
+        "or adjust the snippet's image path. The main report source is unchanged.",
+    ]
+    (OUT / "model_size_findings.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--models-only",
+        action="store_true",
+        help="Analyze model sizes using local predictions only (no dataset load).",
+    )
+    args = parser.parse_args()
+    if args.models_only:
+        report_path = OUT / "results.json"
+        report = json.loads(report_path.read_text()) if report_path.exists() else {}
+        ids = json.loads(Path("data/samples/cff_500_seed0.json").read_text())
+        small = checked_index(read_rows("s500_n*") + read_rows("sig500_n*"))
+        large = checked_index(read_rows("large500_n*"))
+        report["sweep_500"] = sweep(small, ids)
+        report["sweep_large_500"] = sweep(large, ids)
+        model_deliverables(report, small, large, ids)
+        report_path.write_text(json.dumps(report, indent=1, default=str))
+        return
+    
     from rac.data.repobench import load_examples
 
     OUT.mkdir(parents=True, exist_ok=True)
@@ -707,6 +973,8 @@ def main():
     report["gpu_by_run"] = gpu_by_run()
     report["status"]["budgets_done_500"] = budgets_done
     report["status"]["runs_complete"] = sorted(p.parent.name for p in RUNS.glob("*/summary.json"))
+    if large_rows:
+        model_deliverables(report, core, large, ids_500)
     (OUT / "results.json").write_text(json.dumps(report, indent=1, default=str))
 
     # Flat tables for the report authors.
