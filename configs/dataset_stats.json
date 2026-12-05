@@ -1,0 +1,34 @@
+{
+  "tokenizer": {
+    "pretrained_model_name_or_path": "deepseek-ai/deepseek-coder-1.3b-base"
+  },
+  "splits": [
+    {
+      "name": "RepoBench 500",
+      "dataset": "repobench",
+      "revision": "8a7cf0c8942cc1aa066bf261839650ac55a2ff79",
+      "split": "cross_file_first",
+      "samples": ["../data/samples/cff_500_seed0.json"],
+      "predictions": [
+        "../outputs/s500_n*/predictions.jsonl",
+        "../outputs/sig500_n*/predictions.jsonl"
+      ]
+    },
+    {
+      "name": "RepoBench 2000",
+      "dataset": "repobench",
+      "revision": "8a7cf0c8942cc1aa066bf261839650ac55a2ff79",
+      "split": "cross_file_first",
+      "samples": [
+        "../data/samples/cff_500_seed0.json",
+        "../data/samples/cff_extra1500_seed1.json"
+      ],
+      "predictions": [
+        "../outputs/s500_n*/predictions.jsonl",
+        "../outputs/extra1500_n*/predictions.jsonl",
+        "../outputs/sig500_n*/predictions.jsonl",
+        "../outputs/sigextra1500_n*/predictions.jsonl"
+      ]
+    }
+  ]
+}
