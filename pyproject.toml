@@ -25,7 +25,7 @@ dependencies = [
 gpu = ["bitsandbytes"]
 sig = ["tree-sitter", "tree-sitter-python"]
 selector = ["scikit-learn"]
-report = ["matplotlib"]  # scripts/figures.py
+report = ["matplotlib"]  # scripts/figures.py, rac.selector.evaluate
 dev = ["pytest", "ruff"]
 
 [project.scripts]

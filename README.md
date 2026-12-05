@@ -23,7 +23,7 @@ window has a limited budget. We ask two questions:
 | `src/rac/models/`, `src/rac/prompt.py` | 4-bit model load, timed generation, prompt builder |
 | `src/rac/eval/` | metrics, runner, paired stats |
 | `src/rac/context/` (tokenize, bm25, fill, methods) | retrieval and budget fill |
-| `src/rac/context/signatures.py`, `src/rac/selector/` | signature map, pass 2 selector |
+| `src/rac/context/signatures.py`, `src/rac/selector/` | signature map, pass 2 selector; `policy.py` judges every selector on ES vs tokens |
 | `configs/` | one YAML per run |
 | `scripts/` | report experiments: run queue, analysis, figures, retrieval diagnostics |
 | `data/samples/` | committed sample ID lists, so everyone uses the same examples |
@@ -47,6 +47,13 @@ Run an experiment:
 
 ```bash
 python -m rac run configs/m1_n512.yaml   # -> outputs/m1_n512/
+```
+
+Evaluate the pass 2 policies (fixed arms, random, oracle, and any trained selector) on ES
+against tokens; works before any selector exists:
+
+```bash
+python -m rac.selector.evaluate outputs/   # -> outputs/report/tables/selector_policies.tex, figures/fig_selector_pareto.pdf
 ```
 
 ## Working together
