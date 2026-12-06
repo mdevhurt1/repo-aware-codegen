@@ -368,7 +368,7 @@ def fig_labels(selector, name):
 def fig_models(small, large, name):
     methods = [
         m
-        for m in ("bm25_long", "bm25_short", "oracle_long")
+        for m in ("bm25_long", "bm25_short", "signatures", "oracle_long")
         if any(str(b) in large and m in large[str(b)] for b in BUDGETS)
     ]
     if not methods:
@@ -383,8 +383,10 @@ def fig_models(small, large, name):
         ax.set_title(title, loc="left", color=INK)
     axes[0].set_ylabel("Edit similarity (0-100)")
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, -0.04), ncol=len(methods))
+    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, -0.04), ncol=2)
     save(fig, name)
+    model_figure_tex(name, r"Edit similarity by budget on the same frozen 500 examples, "
+                     r"using 4-bit DeepSeek-Coder models.")
 
 
 def model_figure_tex(name, caption):
@@ -407,7 +409,7 @@ def model_figure_tex(name, caption):
 def fig_model_metrics(small, large):
     methods = [
         m
-        for m in ("bm25_long", "bm25_short", "oracle_long")
+        for m in ("bm25_long", "bm25_short", "signatures", "oracle_long")
         if any(m in large.get(str(b), {}) for b in BUDGETS)
     ]
     for key, ylabel, name, ci in (
@@ -463,7 +465,7 @@ def fig_model_metrics(small, large):
                 if ci
                 else ""
             )
-            + "Signatures were not evaluated at 5.7B.",
+            + "Methods shown have completed 5.7B evaluations.",
         )
 
     fig, ax = plt.subplots(figsize=(TWO, 2.5))
@@ -485,7 +487,7 @@ def fig_model_metrics(small, large):
     ax.axhline(0, color=INK2, linewidth=0.8)
     budget_axis(ax)
     ax.set_ylabel("Context gain: 5.7B minus 1.3B (ES points)")
-    ax.legend(ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.25))
+    ax.legend(ncol=2, loc="upper center", bbox_to_anchor=(0.5, -0.25))
     save(fig, "fig19_model_gain_difference")
     model_figure_tex(
         "fig19_model_gain_difference",

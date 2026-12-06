@@ -581,10 +581,17 @@ def checked_index(rows):
 
 
 
+def read_large_rows():
+    """Load completed 5.7B runs, including signatures, and reject duplicate predictions."""
+    rows = read_rows("large500_n*") + read_rows("large_sig500_n*")
+    checked_index(rows)
+    return rows
+
+
 def model_deliverables(report, small, large, ids):
     """Reproducible model comparison from local predictions, independent of dataset access."""
     checked_index(read_rows("s500_n*") + read_rows("sig500_n*"))
-    checked_index(read_rows("large500_n*"))
+    checked_index(read_large_rows())
     OUT.mkdir(parents=True, exist_ok=True)
     tables = OUT / "tables"
     tables.mkdir(exist_ok=True)
@@ -618,8 +625,11 @@ def model_deliverables(report, small, large, ids):
         for b in BUDGETS
         for a, c in (
             ("bm25_long", "bm25_short"),
+            ("bm25_long", "signatures"),
+            ("bm25_short", "signatures"),
             ("oracle_long", "bm25_long"),
             ("oracle_long", "bm25_short"),
+            ("oracle_long", "signatures"),
         )
     ]
     report["pairs_large_500"] = pairs(large, ids, comparisons)
@@ -686,7 +696,7 @@ def model_deliverables(report, small, large, ids):
         r"\hline\end{tabular}",
         r"\caption{Paired ES gains over each model's own no-context baseline on the same "
         r"500 examples. Brackets are pointwise 95\% bootstrap intervals (10,000 resamples). "
-        r"Gain difference is 5.7B minus 1.3B. Signatures were not run at 5.7B.}",
+        r"Gain difference is 5.7B minus 1.3B.}",
         r"\label{tab:model_budget_gains}",
         r"\end{table*}",
     ]
@@ -695,26 +705,37 @@ def model_deliverables(report, small, large, ids):
     significant = [c for c in diffs if c["gain_diff"][1] > 0 or c["gain_diff"][2] < 0]
     md += [
         "",
-        f"Of {len(diffs)} method–budget comparisons, {len(significant)} gain-difference "
-        "intervals exclude zero. "
-        + (
-            "No clear evidence shows context gains systematically shrink or grow with model size."
-            if not significant
-            else "There is no consistent shrink/grow pattern for BM25. Oracle gain is larger at "
-            "N=2048 (+2.18 ES, CI [+0.24, +4.13]), an exploratory pointwise finding."
-        ),
+        f"Gain-difference intervals excluding zero: {len(significant)} of {len(diffs)}. "
+        "These exploratory pointwise findings do not establish a general model-size effect.",
+        "",
+        *[f"- {LABEL[c['method']]} at N={c['budget']}: {fmt(c['gain_diff'])}."
+          for c in significant],
+        "",
+        "For each method, budgets whose gain-difference interval includes zero: "
+        + "; ".join(
+            f"{LABEL[m]}: " + ", ".join(str(c['budget']) for c in diffs
+                if c['method'] == m and c['gain_diff'][1] <= 0 <= c['gain_diff'][2])
+            for m in MODEL_METHODS if any(c['method'] == m for c in diffs)) + ".",
         "",
         "## Does the method ranking hold?",
         "",
-        "Signatures are available only for 1.3B, so short versus signatures cannot be tested "
-        "at 5.7B. The oracle is a gold-informed reference, not a guaranteed bound per example.",
+        "The oracle is a gold-informed reference, not a guaranteed bound per example. "
+        "The following comparisons use the same 500 examples for each model.",
         "",
-        "At 5.7B, short has higher mean ES than long at N=256 through 2048; long leads "
-        "at N=4096. Every paired long-minus-short interval crosses zero. Thus the strict "
-        "long > short ranking is not established on this sample. Oracle has the highest "
-        "mean ES at every budget and beats both BM25 variants with positive intervals. "
-        "The report's 2,000-example 1.3B ranking should not be treated as established "
-        "on this smaller 500-example comparison.",
+        "An interval containing zero does not establish equivalence, including short ~ signatures. "
+        "The report's 2,000-example 1.3B ranking should not be assumed on this smaller sample.",
+        "",
+        *[f"- 5.7B {LABEL[a]} minus {LABEL[b]}: " + "; ".join(
+            description + (", ".join(str(p['budget_a']) for p in
+                report['model_ranking_pairs']['5.7B'] if p['a'] == a and p['b'] == b
+                and predicate(p['es_diff'])) or "none")
+            for description, predicate in (
+                ("positive interval at N=", lambda d: d[1] > 0),
+                ("negative interval at N=", lambda d: d[2] < 0),
+                ("interval includes zero at N=", lambda d: d[1] <= 0 <= d[2]))) + "."
+          for a, b in (("bm25_long", "bm25_short"), ("bm25_long", "signatures"),
+                       ("bm25_short", "signatures"), ("oracle_long", "bm25_long"),
+                       ("oracle_long", "bm25_short"), ("oracle_long", "signatures"))],
         "",
         "| Model | Budget | Comparison | ES difference (95% CI) |",
         "|---|---:|---|---|",
@@ -738,7 +759,9 @@ def model_deliverables(report, small, large, ids):
         "",
         "Generation time is the recorded model.generate duration per completion, excluding "
         "retrieval and model loading. No-context is listed once per model. "
-        "Timing ratios are descriptive; runs were sequential and conditions may differ.",
+        "Timing ratios are descriptive; runs were sequential and conditions may differ. "
+        "The new signature runs were collected in a later session, so timing and GPU-memory "
+        "differences cannot be attributed to context representation alone.",
         "",
         "| Model | Budget | Method | EM % | Median generation seconds |",
         "|---|---:|---|---:|---:|",
@@ -750,7 +773,7 @@ def model_deliverables(report, small, large, ids):
             f"| {model} | — | No context | {base['em_pct'][0]:.1f} | {base['median_seconds']:.3f} |"
         )
         for b in BUDGETS:
-            for m in ("bm25_long", "bm25_short", "oracle_long"):
+            for m in MODEL_METHODS:
                 if m in s.get(b, {}):
                     c = s[b][m]
                     md.append(
@@ -759,21 +782,26 @@ def model_deliverables(report, small, large, ids):
                     )
     md += ["", "| 5.7B run | Peak sampled total GPU memory (MiB) |", "|---|---:|"]
     memory_rows = []
-    for b in BUDGETS:
-        peak = report["gpu_by_run"].get(f"large500_n{b}", {})
-        memory_rows.append([b, peak.get("total_mib"), peak.get("process_mib")])
-        md.append(f"| large500_n{b} | {peak.get('total_mib', 'unavailable')} |")
-    write_csv(tables / "model_gpu_memory.csv", ["budget", "total_mib", "process_mib"], memory_rows)
+    for prefix in ("large500", "large_sig500"):
+        for b in BUDGETS:
+            run = f"{prefix}_n{b}"
+            peak = report["gpu_by_run"].get(run, {})
+            memory_rows.append([run, b, peak.get("total_mib"), peak.get("process_mib")])
+            md.append(f"| {run} | {peak.get('total_mib') or 'unavailable'} |")
+    write_csv(tables / "model_gpu_memory.csv",
+              ["run", "budget", "total_mib", "process_mib"], memory_rows)
     row_end = chr(92) * 2
     gpu_tex = [
         r"\begin{table}[t]",
         r"\centering\small",
-        r"\begin{tabular}{rr}",
-        r"\hline Budget $N$ & Peak total GPU memory (MiB) " + row_end,
+        r"\begin{tabular}{lrr}",
+        r"\hline Run & $N$ & Peak total GPU (MiB) " + row_end,
         r"\hline",
     ]
     gpu_tex += [
-        f"{b} & {total if total is not None else '--'} " + row_end for b, total, _ in memory_rows
+        f"{'Signatures' if run.startswith('large_sig') else 'Core'} & {b} & "
+        f"{total if total is not None else '--'} " + row_end
+        for run, b, total, _ in memory_rows
     ]
     gpu_tex += [
         r"\hline\end{tabular}",
@@ -828,7 +856,7 @@ def main():
         report = json.loads(report_path.read_text()) if report_path.exists() else {}
         ids = json.loads(Path("data/samples/cff_500_seed0.json").read_text())
         small = checked_index(read_rows("s500_n*") + read_rows("sig500_n*"))
-        large = checked_index(read_rows("large500_n*"))
+        large = checked_index(read_large_rows())
         report["sweep_500"] = sweep(small, ids)
         report["sweep_large_500"] = sweep(large, ids)
         model_deliverables(report, small, large, ids)
@@ -915,7 +943,7 @@ def main():
     if rand_rows:
         ids = json.loads(Path("data/samples/crf_500_seed0.json").read_text())
         report["sweep_random_500"] = sweep(index(rand_rows), ids, budgets=[512])
-    large_rows = read_rows("large500_n*")
+    large_rows = read_large_rows()
     if large_rows:
         large = index(large_rows)
         report["sweep_large_500"] = sweep(large, ids_500)
