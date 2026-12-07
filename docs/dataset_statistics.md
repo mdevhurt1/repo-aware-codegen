@@ -39,6 +39,13 @@ including the no-context baseline. An entirely absent method/budget cannot be
 inferred from prediction rows: check the output's listed arms against the runs
 you intended to include.
 
+A split may list `exclude_methods` to drop arms that were only run on part of
+its sample; their rows are ignored and every other arm is still checked for full
+coverage. The default "RepoBench 2000" entry excludes `oracle` and
+`oracle_short`, because those gold-only oracles were run on the 500-example
+sample only (the extra 1,500 runs include `oracle_long` but not them). Their
+500-example costs still appear under "RepoBench 500".
+
 For dataset descriptions without prediction files, copy the manifest and set
 each `predictions` list to `[]`. The context-usage table then has no data rows;
 this does **not** mean context usage was zero. No measured values are committed.
