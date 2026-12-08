@@ -35,8 +35,7 @@
 \begin{document}
 
 %%%%%%%%% TITLE
-\title{Project Milestone Report:\\
-Repository-Aware Code Completion Through Adaptive Context Selection}
+\title{Repository-Aware Code Completion}
 
 \author{Marcus Hurt \quad Maria Vilanova Garcia \quad Kenneth Sutter \quad Aditi Thangavelu\\
 University of Maryland, College Park\\
@@ -47,6 +46,8 @@ ENPM703, Group 2
 
 %%%%%%%%% ABSTRACT
 \begin{abstract}
+\todo{Rewrite for the final results (pass 1 on both model sizes, the Lane A selector result). At most 300 words, readable by a general audience. Rubric 5\%.}
+
    Code completion models rely mainly on the current file, while functions, classes, and
    variables are often defined across a repository. Cross-file context can improve
    predictions, but large language models have limited context windows and processing more
@@ -64,6 +65,8 @@ ENPM703, Group 2
 
 %%%%%%%%% BODY TEXT
 \section{Introduction}
+
+\todo{Rubric 10\%: the problem, why it matters, and an overview of the final results. Replace the milestone framing (``this milestone report'', ``before the final report'') with what was done, and state the selector result. The milestone's problem description follows as source material.}
 
 Code completion models mostly see the open file, but real code calls functions and classes
 defined elsewhere in the repository. Adding cross-file context helps, but the context window
@@ -83,11 +86,6 @@ retrieval, and are reported in Section~\ref{sec:results}. Step 4 is designed
 (Section~\ref{sec:selector}) but not yet built. Before the final report, we will build the
 selector, add dense retrieval, and run the CrossCodeEval test.
 
-%-------------------------------------------------------------------------
-\section{Problem Statement}
-
-\subsection{Problem Description}
-
 Given a partially written Python source file, candidate code snippets from other files in
 the repository, and a budget of $N$ tokens, the solution must construct an input that lets a
 pretrained language model predict the next line of code as accurately as possible. We study
@@ -95,75 +93,145 @@ how context retrieval methods affect accuracy across budgets, whether cross-file
 consistently helps, and whether a trained classifier can select a method and budget for each
 example and outperform a single fixed strategy.
 
+%-------------------------------------------------------------------------
+\section{Related Work}
+
+\textbf{Benchmarks.} RepoBench~\cite{liu2023repobench} evaluates repository-level
+completion in three tasks: retrieving the relevant cross-file snippet, completing the next
+line, and the two combined. Each example comes with candidate snippets from other files and
+the index of the one the next line actually uses (the \emph{gold} snippet).
+CrossCodeEval~\cite{ding2023crosscodeeval} builds examples that cannot be completed without
+cross-file context and ships retrieval results instead of a labeled candidate set. We use
+RepoBench because both our oracle and our selector labels depend on the gold index.
+
+\textbf{What fills the context.} RepoCoder~\cite{zhang2023repocoder} showed that retrieving
+similar code from the repository, and retrieving again with the model's first draft as the
+query, improves completion over in-file context alone. RepoFuse~\cite{liang2024repofuse}
+compares an ``analogy'' context of retrieved similar snippets with a ``rationale'' context of
+method, class, and package signatures. It truncates both to matched budgets from 256 to 4,096
+tokens on CrossCodeEval and finds that fusing them beats either alone. Its budget sweep covers
+one model, however, so how model size interacts with the budget is left unreported.
+Wu~\etal~\cite{wu2026chunking} cross four chunking strategies, including one that keeps
+declarations and drops method bodies, with BM25 and three dense retrievers at budgets of 2,048
+to 8,192 tokens across five 6--9B models. They plot exact match against token cost and find
+the strategies close, with context length mattering most.
+Galimzyanov~\etal~\cite{galimzyanov2025practical} compare retrieval designs under compute
+budgets on code completion and bug localization; sparse BM25 with word-level splitting is
+the most effective and practical choice, well ahead of dense retrieval. Our first pass asks the same kind of question with a frozen 1.3B
+and 5.7B model at 256 to 4,096 tokens, which places our results in the small-model,
+small-budget corner of these studies. Its signature map is our version of RepoFuse's rationale
+context, written as \texttt{.pyi}-style stubs, and its findings agree with theirs: BM25 over
+whole snippets is hard to beat.
+
+\textbf{Choosing context per example.} Repoformer~\cite{wu2024repoformer} observes that
+retrieval often fails to help and trains the code model itself, with self-supervised labels,
+to decide whether to retrieve before completing. ProCC~\cite{tan2024procc} runs a contextual
+bandit that picks among several retrieval perspectives per example and works with frozen
+models. Our second pass is closest to these, but differs in two ways. The selector is a
+separate, cheap classifier trained on seven features computed before generation, and the
+model stays frozen. It also chooses a budget as well as a method, and we judge it by
+edit similarity against tokens spent rather than by label accuracy.
+
+%-------------------------------------------------------------------------
+\section{Data}
+
 \subsection{Dataset}
 
-The primary dataset is RepoBench~\cite{liu2023repobench} v1.1. Each example includes the
-in-file source code up to the completion point, candidate cross-file snippets, the expected
-next line, and the index of a gold snippet. This allows controlled comparisons between
-retrieval methods and supports an \emph{oracle} method that prioritizes known relevant
-context. We chose RepoBench over CrossCodeEval~\cite{ding2023crosscodeeval} as the main set
-because the oracle needs those candidates and that index. We intend to use the Python portion
-of CrossCodeEval as a secondary test set to evaluate generalization.
+We use RepoBench~\cite{liu2023repobench} v1.1 (Python, the next-line completion task),
+pinned to one dataset revision. Its \texttt{cross\_file\_first} split, where the line to
+complete is the first use of a cross-file name in the file, has 8,033 examples from 1,751
+repositories. Each example is text: the in-file code up to the cursor, the file's import
+statements, a list of candidate snippets from other files in the repository, the next line
+(the target), and the gold snippet's index.
+
+We draw a frozen random sample of 500 examples (seed 0), and a further 1,500 without overlap
+(seed 1); together they form the 2,000-example pool used for the budget curves and the
+selector. Table~\ref{tab:data} summarizes both. An example has a median of 8 candidates, each
+about 1,400 tokens long, so the full candidate set is several times larger than our largest
+budget, and the budget, not the supply of candidates, is what binds. RepoBench assigns each
+example a length level by its total context size; the nine levels from 2k to 128k tokens are
+roughly balanced in our sample (1.6--13.4\% each).
+
+\begin{table}[t]
+\begin{center}
+\small
+\begin{tabular}{|l|r|r|}
+\hline
+Statistic & 500 & 2,000 \\
+\hline\hline
+Repositories & 360 & 943 \\
+Candidates per example (mean / median) & 10.8 / 8 & 11.1 / 8 \\
+Candidate snippet tokens (mean) & 1,468 & 1,411 \\
+Candidate snippet lines (mean) & 108 & 105 \\
+In-file prefix tokens (mean) & 1,052 & 1,089 \\
+Target line tokens (mean) & 20.3 & 20.6 \\
+\hline
+\end{tabular}
+\end{center}
+\caption{The two RepoBench \texttt{cross\_file\_first} samples. Tokens are counted with the
+DeepSeek-Coder tokenizer; the prefix excludes the import statements.}
+\label{tab:data}
+\end{table}
+
+\subsection{Preprocessing}
+
+All context methods draw only from the candidates RepoBench supplies with each example; only
+the selection and the encoding differ (Section~\ref{sec:methods}). BM25 ranks the candidates
+against the last 5 lines before the cursor, with identifiers split on snake\_case and
+camelCase into lowercase words. A budget of $N$ tokens is counted with the model's own tokenizer, and the import
+statements do not count against it. Methods take units in rank order until one would cross
+the budget, then keep the longest prefix of that unit that still fits. RepoBench examples
+whose candidate snippets are empty or share no tokens with the query get a BM25 score of 0
+rather than being dropped, so all 2,000 examples are kept.
 
 \subsection{Model Input and Output}
 
-The primary model is DeepSeek-Coder-1.3B-Base~\cite{guo2024deepseekcoder}, and the larger
-DeepSeek-Coder-5.7B-MQA-Base gives a second size from the same family. Both remain frozen
-while we vary the context they receive. The input combines \textbf{in-file context} (the
-file's import statements and the source code preceding the cursor) with \textbf{cross-file
-context} (code selected from the repository and fit to a budget
-$N \in \{256, 512, 1024, 2048, 4096\}$, counted with the model's own tokenizer). The output
-is the predicted next line of code, which is compared with the expected line.
+The completion models are DeepSeek-Coder-1.3B-Base~\cite{guo2024deepseekcoder} and the
+larger DeepSeek-Coder-5.7B-MQA-Base from the same family, both frozen and loaded in 4-bit NF4
+quantization. The prompt is the cross-file block (at most $N$ tokens, $N \in \{256, 512,
+1024, 2048, 4096\}$), then the import statements, then the in-file code up to the cursor. The
+model decodes greedily for at most 64 new tokens and stops at the first newline, so the
+output is a single line of code, compared with the target as a string.
 
-\subsection{Evaluation Metrics}
+The selector's input is a 7-dimensional feature vector per example
+(Section~\ref{sec:selector}) and its output is one of 16 \emph{arms}: no context, or one of
+three methods at one of five budgets. Its training label is the arm with the highest edit
+similarity on that example in pass 1, with ties broken toward the smaller budget and then
+fewer tokens actually used.
 
-We evaluate with Exact Match (EM), the percentage of predictions that match the expected line
-exactly, and Edit Similarity (ES), the similarity to the expected line on a 0--100 scale, as
-RepoBench defines them. We also record generation time per completion, ES gain per 1,000
-context tokens used, and paired differences between methods, to judge whether better
-predictions justify the added context and cost. Qualitatively, we will examine worked
-completions in which cross-file context fixed the line or misled the model.
+\subsection{Loss and Evaluation Metrics}
 
-\subsection{Expected Results}
+The completion model is not trained. We score each completion with RepoBench's two metrics:
+Exact Match (EM), whether the predicted line equals the target after whitespace
+normalization, and Edit Similarity (ES), a normalized string similarity between the
+predicted and target lines on a 0--100 scale. We also record context tokens actually used and generation time. Method differences
+are paired: a bootstrap over examples (10,000 resamples, 95\% intervals) for ES, and an exact
+McNemar test with Holm correction for EM.
 
-We expected repository context to improve prediction over no context at every budget, and the
-best method to depend on the budget: shorter representations may win at small budgets by
-exposing the model to more files, and complete snippets at larger budgets by preserving
-implementation details. An oracle should perform strongly, though not optimally on every
-example, since any additional context may affect generation. Finally, we hypothesize that a
-classifier may outperform the best single fixed method, and may reduce cost by choosing a
-smaller budget or no context when more is unlikely to help.
-
-\subsection{Differences from Existing Approaches}
-
-RepoFuse~\cite{liang2024repofuse} compares representations of repository context, such as
-signatures and code snippets, under controlled token budgets, but reports one model across
-budgets. Repoformer~\cite{wu2024repoformer} and ProCC~\cite{tan2024procc} choose repository
-context per example: Repoformer fine-tunes the code model itself, using self-supervised
-learning, while ProCC runs an online bandit over retrieval perspectives and can be applied to
-base or fine-tuned models. Our approach selects context adaptively without fine-tuning: a
-separate classifier, trained on features computed before generation, predicts a context method
-and budget for each completion. We also report the trade-offs between accuracy, context usage,
-and latency for small models.
+The selector classifiers minimize cross-entropy (log loss): logistic regression directly,
+and gradient-boosted trees through the multinomial deviance they fit stage by stage.
+Hyperparameters are chosen by validation log loss. The selector is \emph{evaluated}, however,
+by the mean ES and mean context tokens its choices produce, rather
+than by how often it predicts the label: most labels are ties (Section~\ref{sec:selector}), so
+label accuracy says little about ES.
 
 %-------------------------------------------------------------------------
-\section{Technical Approach}
+\section{Methods}
+\label{sec:methods}
 
-\subsection{Architecture}
+\todo{Pipeline diagram (pass 1 runs $\rightarrow$ selector dataset $\rightarrow$ features $\rightarrow$ LR/GBT $\rightarrow$ $\lambda$ policy $\rightarrow$ ES vs tokens).}
+
+Our approach has two passes. Pass 1 fixes the model and varies only what fills the context
+budget, which isolates the effect of the context itself. Pass 2 uses the per-example outcomes
+of pass 1 as labels and asks whether a cheap classifier can choose the context for each
+example better than any single fixed choice.
+
+\subsection{Pass 1: Context Methods}
 
 An experiment runner loops over examples, methods, and budgets. A context builder returns a
-cross-file block that fits in $N$ tokens, and the prompt places that block first, then the
-file's import statements, then the in-file code up to the cursor. The frozen model generates
-greedily until the end of the line, up to a set maximum of new tokens, and each completion is
-scored and recorded with its generation time. Paired statistics then compare methods on the
-same examples.
-
-\subsection{Data Preprocessing}
-
-All methods draw from the candidate snippets RepoBench includes with each example; only the
-selection and the encoding differ (Table~\ref{tab:methods}). Import statements do not count
-against the budget. BM25 ranks candidates against the last 5 lines before the cursor. We take
-units in rank order until one crosses the budget, then keep the longest prefix that fits.
+cross-file block that fits in $N$ tokens, the prompt is assembled as above, and each completion
+is scored and recorded with its context tokens and generation time. Every method runs on the
+same examples, so methods are compared pairwise. Table~\ref{tab:methods} lists the methods.
 
 \begin{table}[t]
 \begin{center}
@@ -178,7 +246,6 @@ BM25 long & Whole candidate snippets, ranked by lexical match \\
 BM25 short & First 10 lines of each candidate, ranked by lexical match \\
 Signature map & Function and class signatures parsed with tree-sitter, written as \texttt{.pyi}-style stubs \\
 Oracle & The gold snippet first, then the BM25 long or short rule (ceiling) \\
-Dense (planned) & Whole snippets ranked by UniXcoder embedding similarity \\
 \hline
 \end{tabular}
 \end{center}
@@ -186,29 +253,81 @@ Dense (planned) & Whole snippets ranked by UniXcoder embedding similarity \\
 \label{tab:methods}
 \end{table}
 
-\subsection{Planned Context Selector (Pass 2)}
+The methods test three hypotheses about a small budget. BM25 long is the standard lexical
+retrieval baseline. BM25 short trades depth for breadth: by cutting each candidate to its
+first 10 lines, which often hold the imports, class header, and first definitions, it fits more files
+into a small budget. The signature map goes further, keeping every function and class
+signature in a candidate, with decorators and class attributes, and dropping the bodies, as in
+RepoFuse's rationale context. The oracle places the gold snippet first and fills the rest with
+the BM25 rule, which bounds what better retrieval could add. The model is loaded in 4-bit so
+that the 1.3B model fits a laptop GPU with 8\,GB of memory.
+
+\subsection{Pass 2: Context Selector}
 \label{sec:selector}
 
-\textbf{Label.} For each example, the method and smallest budget with the highest edit
-similarity in pass 1. Ties go to the cheaper option.
+\textbf{Selector dataset.} For each of the 2,000 examples, pass 1 gives the ES and the context
+tokens of all 16 arms. The labels are skewed toward no context: on 83.8\% of examples two or
+more arms tie for the best ES, and the tie-break toward the cheaper arm makes ``no context''
+the label for 49.4\%. Context strictly improves ES on only 50.7\% of examples, but when it does,
+the mean gain is 22 ES points; the best context arm is strictly worse than none on only 2.1\%.
+The problem is therefore less ``which context'' than ``whether any context will change the
+line''.
 
-\textbf{Features.} In-repo import count, number and total length of candidates, identifier
-overlap between the last lines and candidate names, the top BM25 score and its gap to the
-second, and in-file prefix length. Outside RepoBench, candidates come from resolving in-repo
-imports with tree-sitter.
+\textbf{Features.} Seven numbers computed from the example before generation, cheaply enough
+to add no noticeable latency: the number of in-repository import statements; the number of
+candidates and their total length in characters; the identifier overlap between the BM25 query
+(the last 5 lines) and the candidates' names; the top BM25 score and its gap to the second;
+and the length of the in-file prefix.
 
-\textbf{Classifiers and baselines.} Logistic regression and gradient-boosted trees, split by
-repository so that none appears in both training and test. Baselines are the best single fixed
-method, a random choice, and the per-example oracle as the upper bound.
+\textbf{Classifiers.} We train two kinds of selector, each with logistic regression (LR,
+standardized features, L2 penalty) and gradient-boosted trees (GBT, scikit-learn). The
+\emph{arm classifier} predicts the 16-way label directly. The \emph{gate} is a binary
+classifier for ``context helps'' (the best context arm beats no context); when it says yes, it
+uses the context arm with the best mean ES on the training repositories. Small grids are
+searched: for LR, $C \in \{0.1, 1, 10\}$ with and without class balancing; for GBT, 50 or 100
+trees of depth 1 or 3, learning rate 0.05 or 0.1, and a minimum of 5 or 20 examples per leaf.
+GBT is trained with three seeds and the results averaged.
 
-\textbf{Label preview.} On the frozen 500 examples, no context reaches the best ES on 259 and
-is strictly best on 8 of them, so about half of the labels are ``no context''. Choosing the
-best option per example gives ES 73.12 against 65.35 for the best fixed option (BM25 long at
-$N=1024$), an inflated upper bound because it selects on the outcome being measured.
+\textbf{Repository-grouped cross-validation.} Examples from the same repository share code
+and naming conventions, so a random split would let a selector memorize repositories. We split
+the 2,000 examples into five folds by repository: each test fold holds 400 examples from about
+189 repositories, none of which appears in training. Within each outer training split, the
+next fold serves as validation for choosing hyperparameters, and the model is then refit on
+all four training folds. Test outcomes never choose hyperparameters, the gate's context arm,
+feature scaling, or the token costs.
+
+\textbf{From classifier to policy.} A classifier gives a score $s_k$ (the log probability)
+for each arm $k$, and each arm has a cost $c_k$, its mean context tokens on the training
+folds. The policy picks
+\begin{equation}
+  k^\ast = \arg\max_k \; s_k - \lambda\, c_k .
+\end{equation}
+At $\lambda = 0$ this is the plain classifier. As $\lambda$ grows the policy shifts to cheaper
+arms, so sweeping $\lambda$ over 44 values from 0 to 1 traces a curve of mean ES against mean
+tokens used, on the held-out folds.
+
+\textbf{What a selector must beat.} Each fixed arm is a single point on the same plane, and
+mixing two fixed arms at random reaches any point on the line between them without any
+information about the example. A selector is useful only if its curve rises above the upper
+convex hull of the fixed arms. We report three comparisons: the selector's ES at $\lambda = 0$
+against the best fixed arm (a paired bootstrap), its ES at a matched cost (the 503 tokens used
+by BM25 long at $N=512$, read off its curve), and its gap to the hull. The per-example oracle,
+which picks each example's best arm in hindsight, bounds what any selector could reach.
+
+\textbf{Alternatives considered.} We designed, but did not build, a richer selector: a
+multilayer perceptron predicting the ES of all 16 arms by regression, with features from the
+model's own confidence and UniXcoder embeddings of the prefix and the top candidate, and a dense
+retrieval method to go with it. We kept the two classical models instead because they are
+fast to train, need no GPU, and are interpretable. They also answer the first question cleanly:
+whether cheap pre-generation features carry any signal at all about when context helps.
 
 %-------------------------------------------------------------------------
-\section{Preliminary Results}
+\section{Experiments}
 \label{sec:results}
+
+\todo{Rubric 20\%: pass 1 on both model sizes (1.3B and 5.7B, branch report\_5.7B\_model), the selector against the fixed arms on ES and tokens, the cross-validation setup (folds grouped by repository), feature-signal results (PR \#58), qualitative completions and failure modes (branch qualitative-completions). A figure or table for each.}
+
+\subsection{Context Methods Across Budgets}
 
 We ran DeepSeek-Coder-1.3B in 4-bit on RepoBench's Python \texttt{cross\_file\_first} subset,
 using a frozen random sample of 500 examples and 2,000 examples that pool those 500 with 1,500
@@ -250,17 +369,27 @@ $+0.79$ to $+1.27$ ES over BM25 long at the same budget, with every interval abo
 at $N=4096$, against 0.32\,s for BM25 short and 0.38\,s for signature maps. With 1.3B, the largest
 GPU memory footprint we sampled for the process was 5.5\,GB, within the 8\,GB of our target laptop GPU.
 
-\section{Implications for the Remaining Work}
+\subsection{Model Size}
 
-These results reshape the plan in three ways. First, the selector should be judged on
-ES and tokens used together, not label accuracy. Most ``no context'' labels are ties
-won on cost (251 of 259), so they mean that context did not improve the score, not that
-it hurt, and the selector's clearest opportunity may be saving tokens. Second, we expect
-modest gains from dense retrieval, since placing the gold snippet first adds at most
-$1.27$ ES over BM25 long. Third, these gains may not generalize: they come from one
-model, and from RepoBench's \texttt{cross\_file\_first} subset with its supplied
-candidates. The larger model and CrossCodeEval test this directly.
+\todo{1.3B against 5.7B: paired ES gains with bootstrap intervals, gain differences, EM, latency, GPU memory.}
 
+\subsection{Selector}
+
+\todo{Matched-cost ES, the $\lambda$ sweep curve, the paired bootstrap against the best fixed arm, and the null result.}
+
+\subsection{Qualitative Analysis and Failure Modes}
+
+\todo{Worked completions where context fixed the line or misled the model.}
+
+%-------------------------------------------------------------------------
+\section{Limitations}
+
+\todo{Rubric 5\%: where the method works and where it does not. One model family, RepoBench's supplied candidates and the cross\_file\_first subset, Python only, greedy decoding, 4-bit quantization; whether CrossCodeEval was run.}
+
+%-------------------------------------------------------------------------
+\section{Conclusion}
+
+\todo{Rubric 5\%: key results, what we learned, and future work (dense retrieval, the MLP selector with confidence and embedding features, CrossCodeEval, tree-sitter import resolution).}
 
 {\small
 \bibliographystyle{ieee}
