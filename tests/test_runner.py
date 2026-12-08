@@ -540,6 +540,128 @@ def test_rejected_rerun_leaves_the_previous_run_intact(harness):
     assert (run_dir / "summary.json").exists()
 
 
+def crosscodeeval_config(methods=("none", "bm25_long"), sample=("python/0",)):
+    """A local synthetic record; no RepoBench split/revision fields are needed."""
+    record = {
+        "metadata": {"task_id": "python/0", "repository": "owner/repo", "file": "main.py"},
+        "prompt": "from util import helper\n\ndef run():\n    ",
+        "groundtruth": "return REFERENCE_ONLY_SENTINEL",
+        "right_context": "RIGHT_CONTEXT_ONLY_SENTINEL",
+        "crossfile_context": {
+            "text": "FORMATTED_CONTEXT_ONLY_SENTINEL",
+            "list": [{"filename": "util.py", "retrieved_chunk": "def helper():\n    return 7"}],
+        },
+    }
+    Path("cce.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+    path = write_config(sample=sample, methods=methods, budgets=[512])
+    config = yaml.safe_load(path.read_text())
+    config["data"] = {
+        "dataset": "crosscodeeval", "path": "cce.jsonl", "sample": config["data"]["sample"]}
+    path.write_text(yaml.safe_dump(config))
+    return path, record
+
+
+@pytest.mark.parametrize("dataset", ["repobench", "tianyang/repobench_python_v1.1"])
+def test_explicit_repobench_dispatch(harness, dataset):
+    path = write_config()
+    config = yaml.safe_load(path.read_text())
+    config["data"]["dataset"] = dataset
+    path.write_text(yaml.safe_dump(config))
+    runner.run(path)
+    assert harness.load_examples_calls == [("stub-split", "stub-revision")]
+
+
+def test_crosscodeeval_dispatch_and_prompt_excludes_reference(harness):
+    path, record = crosscodeeval_config()
+    harness.reply = lambda prompt: (record["groundtruth"], 0.5)
+    rows = read_rows(runner.run(path))
+    assert harness.load_examples_calls == []
+    assert len(harness.load_model_calls) == 1
+    assert [r["method"] for r in rows] == ["none", "bm25_long"]
+    assert all(r["example_id"] == "python/0" and r["em"] and r["es"] == 100 for r in rows)
+    assert rows[0]["context_tokens"] == 0 < rows[1]["context_tokens"] <= 512
+    assert harness.prompts[0] == record["prompt"]
+    assert harness.prompts[1] == "def helper():\n    return 7\n\n" + record["prompt"]
+    for prompt in harness.prompts:
+        assert "REFERENCE_ONLY_SENTINEL" not in prompt
+        assert "RIGHT_CONTEXT_ONLY_SENTINEL" not in prompt
+        assert "FORMATTED_CONTEXT_ONLY_SENTINEL" not in prompt
+
+
+@pytest.mark.parametrize("method", ["oracle", "oracle_long", "oracle_short"])
+def test_crosscodeeval_oracles_rejected_before_loading(harness, monkeypatch, method):
+    path, _ = crosscodeeval_config(methods=["none", method])
+    calls = []
+    monkeypatch.setattr(runner.crosscodeeval, "load_examples", lambda path: calls.append(path))
+    with pytest.raises(ValueError, match="no gold snippet"):
+        runner.run(path)
+    assert calls == []
+    assert harness.load_model_calls == []
+    assert not Path("outputs/run").exists()
+
+
+def test_unknown_dataset_rejected_before_loading(harness):
+    path = write_config()
+    config = yaml.safe_load(path.read_text())
+    config["data"]["dataset"] = "typo-dataset"
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="Unknown data.dataset.*typo-dataset"):
+        runner.run(path)
+    assert harness.load_examples_calls == harness.load_model_calls == []
+
+
+@pytest.mark.parametrize("path_value", [None, "", "not-present.jsonl"])
+def test_crosscodeeval_missing_path_fails_before_model_load(harness, path_value):
+    path, _ = crosscodeeval_config()
+    config = yaml.safe_load(path.read_text())
+    if path_value is None:
+        del config["data"]["path"]
+    else:
+        config["data"]["path"] = path_value
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises((ValueError, FileNotFoundError)):
+        runner.run(path)
+    assert harness.load_model_calls == []
+
+
+def test_crosscodeeval_missing_sample_id_names_source_and_id(harness):
+    path, _ = crosscodeeval_config(sample=["python/missing"])
+    with pytest.raises(ValueError, match="CrossCodeEval file 'cce.jsonl'.*python/missing"):
+        runner.run(path)
+    assert harness.load_model_calls == []
+
+
+@pytest.mark.parametrize("budget", [512, 4096])
+def test_runs_shipped_crosscodeeval_config_on_synthetic_records(harness, tmp_path, budget):
+    shipped_path = REPO_ROOT / "configs" / f"cce_n{budget}.yaml"
+    config = yaml.safe_load(shipped_path.read_text())
+    config_path = tmp_path / shipped_path.name
+    shutil.copyfile(shipped_path, config_path)
+    ids = json.loads((REPO_ROOT / config["data"]["sample"]).read_text())[:2]
+    sample_path = tmp_path / config["data"]["sample"]
+    sample_path.parent.mkdir(parents=True)
+    sample_path.write_text(json.dumps(ids))
+    source_path = tmp_path / config["data"]["path"]
+    source_path.parent.mkdir(parents=True)
+    records = [{
+        "metadata": {"task_id": task_id, "repository": "owner/repo", "file": "main.py"},
+        "prompt": "from util import helper\n\ndef run():\n    ",
+        "groundtruth": "return helper()",
+        "crossfile_context": {"list": [
+            {"filename": "util.py", "retrieved_chunk": "def helper():\n    return 7"}]},
+    } for task_id in reversed(ids)]
+    source_path.write_text("\n".join(json.dumps(record) for record in records), encoding="utf-8")
+    rows = read_rows(runner.run(config_path))
+    assert harness.load_examples_calls == []
+    assert harness.load_model_calls == [(config["model"]["name"], "4bit")]
+    assert len(rows) == 4
+    assert {(row["example_id"], row["method"]) for row in rows} == {
+        (task_id, method) for task_id in ids for method in ("none", "bm25_long")}
+    assert all(row["budget"] == budget for row in rows)
+    assert all(row["context_tokens"] <= budget for row in rows)
+    assert {call[3] for call in harness.generate_calls} == {64}
+
+
 def test_rejected_first_run_creates_no_run_directory(harness):
     with pytest.raises(ValueError):
         runner.run(write_config(sample=["fixture:999"]))
