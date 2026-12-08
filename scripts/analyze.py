@@ -526,22 +526,22 @@ def write_model_comparison(report, path):
         budget = comparison["budget"]
 
         s = small[budget][method]
-        large = large[budget][method]
+        lg = large[budget][method]
 
         rows.append([
             method,
             budget,
             comparison["n"],
             s["es"][0],
-            large["es"][0],
+            lg["es"][0],
             *comparison["gain_1p3b"],
             *comparison["gain_5p7b"],
             *comparison["gain_diff"],
             s["em_pct"][0],
-            large["em_pct"][0],
+            lg["em_pct"][0],
             s["median_seconds"],
-            large["median_seconds"],
-            large["median_seconds"] / s["median_seconds"],
+            lg["median_seconds"],
+            lg["median_seconds"] / s["median_seconds"],
         ])
 
     header = [
