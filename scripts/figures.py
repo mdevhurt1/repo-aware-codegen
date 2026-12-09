@@ -368,7 +368,7 @@ def fig_labels(selector, name):
 def fig_models(small, large, name):
     methods = [
         m
-        for m in ("bm25_long", "bm25_short", "oracle_long")
+        for m in ("bm25_long", "bm25_short", "signatures", "oracle_long")
         if any(str(b) in large and m in large[str(b)] for b in BUDGETS)
     ]
     if not methods:
@@ -383,8 +383,118 @@ def fig_models(small, large, name):
         ax.set_title(title, loc="left", color=INK)
     axes[0].set_ylabel("Edit similarity (0-100)")
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, -0.04), ncol=len(methods))
+    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, -0.04), ncol=2)
     save(fig, name)
+    model_figure_tex(name, r"Edit similarity by budget on the same frozen 500 examples, "
+                     r"using 4-bit DeepSeek-Coder models.")
+
+
+def model_figure_tex(name, caption):
+    """Image path resolves via graphicspath or from the snippets' directory."""
+    (OUT / f"{name}.tex").write_text(
+        "\n".join(
+            [
+                r"\begin{figure*}[t]",
+                r"\centering",
+                rf"\includegraphics[width=\textwidth]{{{name}.pdf}}",
+                rf"\caption{{{caption}}}",
+                rf"\label{{fig:{name}}}",
+                r"\end{figure*}",
+                "",
+            ]
+        )
+    )
+
+
+def fig_model_metrics(small, large):
+    methods = [
+        m
+        for m in ("bm25_long", "bm25_short", "signatures", "oracle_long")
+        if any(m in large.get(str(b), {}) for b in BUDGETS)
+    ]
+    for key, ylabel, name, ci in (
+        ("es_vs_none", r"$\Delta$ES vs own no-context baseline", "fig16_model_delta", True),
+        ("em_pct", "Exact match (%)", "fig17_model_em", False),
+        ("median_seconds", "Median generation time (s)", "fig18_model_time", False),
+    ):
+        fig, axes = plt.subplots(1, 2, figsize=(TWO, 2.55), sharex=True, sharey=True)
+        for ax, data, title in (
+            (axes[0], small, "DeepSeek-Coder 1.3B"),
+            (axes[1], large, "DeepSeek-Coder 5.7B MQA"),
+        ):
+            for m in methods:
+                points = [(b, data[str(b)][m][key]) for b in BUDGETS if m in data.get(str(b), {})]
+                xs = [b for b, _ in points]
+                ys = [v if key == "median_seconds" else v[0] for _, v in points]
+                ax.plot(
+                    xs,
+                    ys,
+                    color=COLOR[m],
+                    marker=MARKER[m],
+                    linestyle=DASH.get(m, "-"),
+                    label=NAME[m],
+                )
+                if ci:
+                    ax.fill_between(
+                        xs,
+                        [v[1] for _, v in points],
+                        [v[2] for _, v in points],
+                        color=COLOR[m],
+                        alpha=0.12,
+                    )
+            if key == "es_vs_none":
+                baseline = 0
+            else:
+                value = data["none"][key]
+                baseline = value if key == "median_seconds" else value[0]
+            ax.axhline(baseline, color=INK2, linewidth=0.8, label="No context")
+            ax.set_title(title, loc="left")
+            budget_axis(ax)
+        axes[0].set_ylabel(ylabel)
+        handles, labels = axes[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.08))
+        fig.subplots_adjust(bottom=0.28, wspace=0.12)
+        save(fig, name)
+        model_figure_tex(
+            name,
+            ylabel.replace("%", r"\%")
+            + ". Both models use 4-bit quantization on the same frozen 500 "
+            r"\texttt{cross\_file\_first} examples. "
+            + (
+                r"Shading is pointwise 95\% paired bootstrap intervals (10,000 resamples). "
+                if ci
+                else ""
+            )
+            + "Methods shown have completed 5.7B evaluations.",
+        )
+
+    fig, ax = plt.subplots(figsize=(TWO, 2.5))
+    for m in methods:
+        points = [c for c in R["context_gain_comparison"] if c["method"] == m]
+        ax.errorbar(
+            [c["budget"] for c in points],
+            [c["gain_diff"][0] for c in points],
+            yerr=[
+                [c["gain_diff"][0] - c["gain_diff"][1] for c in points],
+                [c["gain_diff"][2] - c["gain_diff"][0] for c in points],
+            ],
+            color=COLOR[m],
+            marker=MARKER[m],
+            linestyle=DASH.get(m, "-"),
+            capsize=2,
+            label=NAME[m],
+        )
+    ax.axhline(0, color=INK2, linewidth=0.8)
+    budget_axis(ax)
+    ax.set_ylabel("Context gain: 5.7B minus 1.3B (ES points)")
+    ax.legend(ncol=2, loc="upper center", bbox_to_anchor=(0.5, -0.25))
+    save(fig, "fig19_model_gain_difference")
+    model_figure_tex(
+        "fig19_model_gain_difference",
+        r"Difference in context gains (5.7B minus 1.3B), paired over the same 500 "
+        r"examples with pointwise 95\% bootstrap intervals. Positive values indicate "
+        r"greater benefit from context at 5.7B. Each gain uses its model's own baseline.",
+    )
 
 
 def fig_splits(first, rand, name):
@@ -440,6 +550,8 @@ def main():
             fig_labels(R["selector_500"], "fig8_selector_labels")
     if R.get("sweep_large_500"):
         fig_models(sweep, R["sweep_large_500"], "fig9_model_sizes")
+        if R.get("context_gain_comparison"):
+            fig_model_metrics(sweep, R["sweep_large_500"])
     if R.get("sweep_random_500") and "512" in sweep:
         fig_splits(sweep["512"], R["sweep_random_500"]["512"], "fig11_first_vs_random")
     if R.get("sweep_2000"):

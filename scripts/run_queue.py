@@ -87,6 +87,10 @@ def phases():
             )
             for n in BUDGETS
         ],
+        "large_signatures": [
+            step(f"large_sig500_n{n}", LARGE, first, FIRST_500, ["signatures"], n)
+            for n in BUDGETS
+        ],
         "power": [
             step(
                 f"extra1500_n{n}",
