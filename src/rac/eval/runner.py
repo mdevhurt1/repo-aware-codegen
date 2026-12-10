@@ -10,6 +10,8 @@ from pathlib import Path
 import yaml
 
 from rac.context import build_context, count_tokens
+from rac.data import crosscodeeval
+from rac.data.repobench import DATASET as REPOBENCH_DATASET
 from rac.data.repobench import load_examples, load_sample
 from rac.eval.metrics import edit_similarity, exact_match
 from rac.models.load import generate, load_model
@@ -36,13 +38,28 @@ def run(config_path: str | Path) -> Path:
 
     # Load the examples and sample IDs once per run, and check them before the slow model load.
     data = config["data"]
-    examples = load_examples(split=data["split"], revision=data["revision"])
+    dataset = data.get("dataset", REPOBENCH_DATASET)
+    if dataset in (REPOBENCH_DATASET, "repobench"):
+        examples = load_examples(split=data["split"], revision=data["revision"])
+        source = f"split {data['split']!r} at revision {data['revision']!r}"
+    elif dataset == "crosscodeeval":
+        if any(method == "oracle" or method.startswith("oracle_") for method in config["methods"]):
+            raise ValueError("CrossCodeEval has no gold snippet; oracle methods are not supported")
+        if not data.get("path"):
+            raise ValueError("CrossCodeEval requires data.path pointing to a local JSONL file")
+        examples = crosscodeeval.load_examples(data["path"])
+        source = f"CrossCodeEval file {data['path']!r}"
+    else:
+        raise ValueError(
+            f"Unknown data.dataset {dataset!r}; expected {REPOBENCH_DATASET!r}, "
+            "'repobench', or 'crosscodeeval'"
+        )
     sample_ids_set = set(load_sample(data["sample"]))
     missing = sample_ids_set - {example.example_id for example in examples}
     if missing:
         raise ValueError(
-            f"{len(missing)} of {len(sample_ids_set)} sample IDs are not in split "
-            f"{data['split']!r} at revision {data['revision']!r}, e.g. {sorted(missing)[:5]}"
+            f"{len(missing)} of {len(sample_ids_set)} sample IDs are not in "
+            f"{source}, e.g. {sorted(missing)[:5]}"
         )
 
     # Load the model and tokenizer once per run.

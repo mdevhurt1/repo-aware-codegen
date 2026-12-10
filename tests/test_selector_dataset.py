@@ -141,3 +141,58 @@ def test_unknown_method_is_rejected(tmp_path):
 
     with pytest.raises(ValueError, match="unsupported arm"):
         assemble([path], repositories)
+
+
+def test_find_prediction_files_reads_only_listed_families(tmp_path):
+    from rac.selector.dataset import find_prediction_files
+
+    for name in ("s500_n256", "sig500_n512", "large500_n256", "s500_n256_old"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "predictions.jsonl").write_text("", encoding="utf-8")
+
+    found = find_prediction_files(tmp_path, ("s500", "sig500"))
+
+    assert [p.parent.name for p in found] == ["s500_n256", "s500_n256_old", "sig500_n512"]
+    with pytest.raises(FileNotFoundError, match="no pass 1"):
+        find_prediction_files(tmp_path, ("extra1500",))
+
+
+def test_main_writes_dataset_and_folds(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import rac.data.repobench
+    from rac.selector.dataset import main
+
+    runs = tmp_path / "outputs"
+    (runs / "s500_n512").mkdir(parents=True)
+    path, repositories, _ = make_runs(tmp_path)
+    (runs / "s500_n512" / "predictions.jsonl").write_text(
+        path.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    seen = {}
+
+    def fake_load_examples(split, revision):
+        seen.update(split=split, revision=revision)
+        return [
+            SimpleNamespace(example_id=k, repo_name=v) for k, v in repositories.items()
+        ]
+
+    monkeypatch.setattr(rac.data.repobench, "load_examples", fake_load_examples)
+    out = tmp_path / "selector"
+
+    dataset = main([str(runs), "--revision", "a" * 40, "--output-dir", str(out)])
+
+    assert seen == {"split": "cross_file_first", "revision": "a" * 40}
+    assert len(dataset["rows"]) == 10
+    saved = json.loads((out / "dataset.json").read_text(encoding="utf-8"))
+    assert saved["rows"] == dataset["rows"]
+    assert sorted(p.name for p in (out / "folds").iterdir()) == [
+        f"selector_fold_{i}.json" for i in range(5)
+    ]
+
+
+def test_main_rejects_short_revision(tmp_path):
+    from rac.selector.dataset import main
+
+    with pytest.raises(SystemExit):
+        main([str(tmp_path), "--revision", "abc123"])

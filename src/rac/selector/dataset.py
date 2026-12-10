@@ -187,3 +187,74 @@ def save(dataset: dict, output: str | Path, folds_dir: str | Path) -> None:
     for index, fold in enumerate(dataset["folds"]):
         path = folds_dir / f"selector_fold_{index}.json"
         path.write_text(json.dumps(fold, indent=2) + "\n", encoding="utf-8")
+
+RUN_FAMILIES = ("s500", "extra1500", "sig500", "sigextra1500")
+
+
+def find_prediction_files(
+    runs_dir: str | Path,
+    families: tuple[str, ...] = RUN_FAMILIES,
+) -> list[Path]:
+    """Return every ``<family>_n<budget>/predictions.jsonl`` under ``runs_dir``."""
+    runs_dir = Path(runs_dir)
+    files = sorted(
+        path
+        for family in families
+        for path in runs_dir.glob(f"{family}_n*/predictions.jsonl")
+    )
+    if not files:
+        raise FileNotFoundError(
+            f"no pass 1 predictions.jsonl under {runs_dir} for {', '.join(families)}"
+        )
+    return files
+
+
+def main(argv: list[str] | None = None) -> dict:
+    """Assemble the selector dataset from the pass 1 runs."""
+    import argparse
+    import re
+
+    parser = argparse.ArgumentParser(
+        prog="python -m rac.selector.dataset",
+        description="Assemble the selector dataset and folds from the pass 1 runs.",
+    )
+    parser.add_argument("runs", type=Path, help="pass 1 outputs directory, e.g. outputs/")
+    parser.add_argument(
+        "--revision",
+        required=True,
+        help="Full 40-character dataset commit SHA used by the prediction runs.",
+    )
+    parser.add_argument("--split", default="cross_file_first")
+    parser.add_argument(
+        "--families",
+        nargs="+",
+        default=list(RUN_FAMILIES),
+        help="run-directory prefixes to read (default: %(default)s)",
+    )
+    parser.add_argument("--output-dir", type=Path, default=Path("outputs/selector"))
+    parser.add_argument("--seed", type=int, default=0)
+    args = parser.parse_args(argv)
+
+    if re.fullmatch(r"[0-9a-fA-F]{40}", args.revision) is None:
+        parser.error("--revision must be a full 40-character dataset commit SHA.")
+
+    from rac.data.repobench import load_examples
+
+    files = find_prediction_files(args.runs, tuple(args.families))
+    print(f"{len(files)} prediction files")
+    examples = load_examples(split=args.split, revision=args.revision)
+    dataset = assemble(
+        files, {e.example_id: e.repo_name for e in examples}, seed=args.seed
+    )
+    save(dataset, args.output_dir / "dataset.json", args.output_dir / "folds")
+    print(f"Saved {len(dataset['rows'])} examples to {args.output_dir / 'dataset.json'}")
+    for index, fold in enumerate(dataset["folds"]):
+        print(
+            f"fold {index}: train {fold['train_examples']} / "
+            f"test {fold['test_examples']} examples"
+        )
+    return dataset
+
+
+if __name__ == "__main__":
+    main()
