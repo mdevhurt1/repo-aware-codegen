@@ -1,0 +1,14 @@
+# CrossCodeEval Python: reference-free BM25 RG-1 candidates; see docs/crosscodeeval_data.md.
+run_name: cce_n512
+model:
+  name: deepseek-ai/deepseek-coder-1.3b-base
+  quant: 4bit
+data:
+  dataset: crosscodeeval
+  path: data/raw/crosscodeeval/python/line_completion_rg1_bm25.jsonl
+  sample: data/samples/cce_500_seed0.json
+methods: [none, bm25_long]
+budgets: [512]
+generation:
+  max_new_tokens: 64
+output_dir: outputs

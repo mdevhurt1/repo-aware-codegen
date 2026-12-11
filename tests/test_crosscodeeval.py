@@ -66,3 +66,23 @@ def test_rejects_duplicate_task_ids(tmp_path, record):
     path.write_text((json.dumps(record) + "\n") * 2, encoding="utf-8")
     with pytest.raises(ValueError, match=r"duplicate\.jsonl:2:.*duplicate task_id"):
         load_examples(path)
+
+
+@pytest.mark.parametrize("context", [[], "formatted text", {"text": "no structured list"},
+                                    {"list": "not a list"}])
+def test_rejects_unstructured_retrieval(tmp_path, record, context):
+    record["crossfile_context"] = context
+    path = tmp_path / "invalid.jsonl"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError, match="structured chunk list"):
+        load_examples(path)
+
+
+@pytest.mark.parametrize("chunk", [None, {}, {"filename": 1, "retrieved_chunk": "x"},
+                                  {"filename": "util.py", "retrieved_chunk": None}])
+def test_rejects_invalid_retrieval_chunk(tmp_path, record, chunk):
+    record["crossfile_context"] = {"list": [chunk]}
+    path = tmp_path / "invalid.jsonl"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"invalid\.jsonl:1:"):
+        load_examples(path)
