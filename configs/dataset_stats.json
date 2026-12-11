@@ -28,7 +28,8 @@
         "../outputs/extra1500_n*/predictions.jsonl",
         "../outputs/sig500_n*/predictions.jsonl",
         "../outputs/sigextra1500_n*/predictions.jsonl"
-      ]
+      ],
+      "exclude_methods": ["oracle", "oracle_short"]
     }
   ]
 }
