@@ -127,6 +127,28 @@ def test_conflicting_duplicate_costs_fail(tmp_path):
         stats.context_usage([path], ["sample:0", "sample:1"])
 
 
+def test_excluded_methods_skip_partial_arms_but_others_stay_strict(tmp_path):
+    path = tmp_path / "predictions.jsonl"
+    partial = dict(prediction_rows()[0], method="oracle", context_tokens=7)
+    write_rows(path, prediction_rows() + [partial])
+    ids = ["sample:0", "sample:1"]
+    with pytest.raises(ValueError, match="oracle/512: missing 1"):
+        stats.context_usage([path], ids)
+    report = stats.context_usage([path], ids, exclude_methods=["oracle"])
+    assert [row["method"] for row in report] == ["bm25_long"]
+    write_rows(path, prediction_rows()[:1] + [partial])
+    with pytest.raises(ValueError, match="bm25_long/512: missing 1"):
+        stats.context_usage([path], ids, exclude_methods=["oracle"])
+
+
+@pytest.mark.parametrize("excluded", ["oracle", [""], [1], ["oracle", "oracle"]])
+def test_invalid_excluded_methods_fail(tmp_path, excluded):
+    path = tmp_path / "predictions.jsonl"
+    write_rows(path, prediction_rows())
+    with pytest.raises(ValueError, match="exclude_methods"):
+        stats.context_usage([path], ["sample:0", "sample:1"], exclude_methods=excluded)
+
+
 @pytest.mark.parametrize("tokens", [-1, 513, True, 1.5])
 def test_invalid_token_counts_fail_with_line_number(tmp_path, tokens):
     path = tmp_path / "predictions.jsonl"
@@ -185,6 +207,19 @@ def test_manifest_loads_shared_dataset_once_and_resolves_paths(tmp_path, monkeyp
     assert r"test\_sample\&" in latex
     assert r"bm25\_long" in usage
     assert "50.00" in latex
+
+
+def test_manifest_exclude_methods_reach_context_usage(tmp_path, monkeypatch, sample):
+    path, manifest = manifest_inputs(tmp_path)
+    partial = dict(prediction_rows()[0], method="oracle", context_tokens=7)
+    write_rows(tmp_path / "predictions.jsonl", prediction_rows() + [partial])
+    manifest["splits"][0]["predictions"] = ["predictions.jsonl"]
+    manifest["splits"][0]["exclude_methods"] = ["oracle"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(stats.repobench, "load_examples", lambda **kwargs: sample)
+    report = stats.build_report(path, CharacterTokenizer())
+    assert [row["method"] for row in report["splits"][0]["context_usage"]] == ["bm25_long"]
+    assert report["splits"][0]["source"]["exclude_methods"] == ["oracle"]
 
 
 def test_unmatched_prediction_glob_fails(tmp_path, monkeypatch, sample):

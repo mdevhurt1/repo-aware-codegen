@@ -69,16 +69,25 @@ def describe(examples: list[Example], tokenizer: Any) -> dict:
     }
 
 
-def context_usage(paths: list[Path], ids: list[str]) -> list[dict]:
+def context_usage(paths: list[Path], ids: list[str], exclude_methods: list[str] = ()) -> list[dict]:
     """Average each observed method/budget over the exact sample once.
 
     Files must describe a single compatible experiment family/model. Identical
     duplicate costs collapse; conflicting costs fail rather than get averaged.
-    Every observed method/budget must cover the entire requested sample.
+    Every observed method/budget must cover the entire requested sample, except
+    methods named in exclude_methods, whose rows are ignored (e.g. arms that
+    were only run on part of a pooled sample).
     """
     wanted = set(ids)
     if not wanted or len(wanted) != len(ids):
         raise ValueError("Provide nonempty, unique sample IDs.")
+    excluded = list(exclude_methods)
+    if (
+        not isinstance(exclude_methods, (list, tuple))
+        or any(not isinstance(method, str) or not method for method in excluded)
+        or len(set(excluded)) != len(excluded)
+    ):
+        raise ValueError("exclude_methods must be a list of unique nonempty strings.")
     groups: dict[tuple[str, int], dict[str, int]] = defaultdict(dict)
     for path in paths:
         with path.open(encoding="utf-8-sig") as source:
@@ -88,7 +97,7 @@ def context_usage(paths: list[Path], ids: list[str]) -> list[dict]:
                 try:
                     row = json.loads(line)
                     key = row["example_id"]
-                    if key not in wanted:
+                    if key not in wanted or row["method"] in excluded:
                         continue
                     method, budget, tokens = row["method"], row["budget"], row["context_tokens"]
                     if not isinstance(method, str) or not method:
@@ -236,7 +245,7 @@ def build_report(manifest_path: Path, tokenizer: Any) -> dict:
                 "source": spec,
                 "prediction_files": [str(path) for path in sorted(paths)],
                 "statistics": describe(examples, tokenizer),
-                "context_usage": context_usage(sorted(paths), ids),
+                "context_usage": context_usage(sorted(paths), ids, spec.get("exclude_methods", [])),
             }
         )
     return {
@@ -248,7 +257,10 @@ def build_report(manifest_path: Path, tokenizer: Any) -> dict:
             "lines": "Python splitlines; empty text has zero lines.",
             "prefix": "cropped_code only; excludes separate import_statement.",
             "levels": "Observed level shares, including unknown for CrossCodeEval.",
-            "context_usage": "Observed token costs; every listed arm covers the entire sample.",
+            "context_usage": (
+                "Observed token costs; every listed arm covers the entire sample. "
+                "Methods in a split's exclude_methods are omitted."
+            ),
         },
         "splits": result,
     }
