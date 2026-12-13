@@ -46,52 +46,67 @@ ENPM703, Group 2
 
 %%%%%%%%% ABSTRACT
 \begin{abstract}
-\todo{Rewrite for the final results (pass 1 on both model sizes, the Lane A selector result). At most 300 words, readable by a general audience. Rubric 5\%.}
-
    Code completion models rely mainly on the current file, while functions, classes, and
    variables are often defined across a repository. Cross-file context can improve
    predictions, but large language models have limited context windows and processing more
    code costs more, so choosing context within a fixed token budget is an important
    challenge. We study how cross-file retrieval and representation strategies affect
-   next-line prediction accuracy at budgets of 256 to 4,096 tokens, with the model frozen.
-   A second pass will investigate whether a classifier can predict the best strategy and
-   budget for each completion. We evaluate DeepSeek-Coder-1.3B in 4-bit quantization on
-   RepoBench v1.1; the Python portion of CrossCodeEval will serve as a final test. On 2,000
-   examples, every strategy improves on no context at every budget. Whole snippets ranked
-   by BM25 perform best among methods without access to the gold snippet, raising edit
-   similarity by 3.60 points (95\% CI $[2.79, 4.43]$) and exact match from 15.8\% to 22.0\%
-   at 4,096 tokens. Neither shorter snippets nor signature maps beat them at any budget.
+   next-line prediction accuracy at budgets of 256 to 4,096 tokens, with the model frozen,
+   and then ask whether a cheap classifier can choose the strategy and budget for each
+   completion. We evaluate DeepSeek-Coder-1.3B and 5.7B in 4-bit quantization on RepoBench
+   v1.1 and test the main finding on held-out CrossCodeEval Python examples. On 2,000
+   RepoBench examples, every strategy improves on no context at every budget. Whole snippets
+   ranked by BM25 perform best among methods without access to the gold snippet, raising
+   edit similarity by 3.60 points (95\% CI $[2.79, 4.43]$) and exact match from 15.8\% to
+   22.0\% at 4,096 tokens; on CrossCodeEval the same method gains 5.91 points. Neither
+   shorter snippets nor signature maps beat them, and the 5.7B model gains about as much
+   from context as the 1.3B model. The selector does not beat a fixed choice. Context changes
+   the outcome on only half of the examples, and seven features computed before generation
+   barely predict which half (AUC 0.54), so every selector we trained falls below the
+   trade-off curve that fixed strategies already reach. Knowing \emph{whether} context will
+   help is worth more than knowing \emph{which} context, and it needs a stronger signal than
+   cheap surface features provide.
 \end{abstract}
 
 %%%%%%%%% BODY TEXT
 \section{Introduction}
 
-\todo{Rubric 10\%: the problem, why it matters, and an overview of the final results. Replace the milestone framing (``this milestone report'', ``before the final report'') with what was done, and state the selector result. The milestone's problem description follows as source material.}
-
 Code completion models mostly see the open file, but real code calls functions and classes
-defined elsewhere in the repository. Adding cross-file context helps, but the context window
-has a limited budget. We ask two questions: what should fill a budget of $N$ tokens for a
-small model, and can a classifier predict the best choice for each completion?
+defined elsewhere in the repository. Adding cross-file context improves generation, but the
+context window has a limited budget, and every token of context adds latency and cost to
+each request. This matters most for small models that run locally, where both the window 
+and the compute are reduced when compared to cloud hosted services.
 
-Our plan has four steps: (1) build an evaluation harness on
-RepoBench~\cite{liu2023repobench}; (2) in pass 1, run small pretrained code models, varying
-only the cross-file context (method and budget), and record accuracy and generation time;
-(3) measure accuracy against budget for each method, across two sizes of one model family;
-and (4) in pass 2, use the per-example results of pass 1 as labels to train a classifier on
-repository and context features, and test whether it beats the best single fixed method.
+Given a partially written Python source file, candidate code snippets from other files in the
+repository, and a budget of $N$ tokens, the solution must construct an input that lets a
+frozen pretrained language model predict the next line of code as accurately as possible. We
+ask two questions: what should fill a budget of $N$ tokens for a small model, and can a cheap
+classifier predict the best choice for each completion?
 
-This milestone report covers the project's current state and our plan up to the final
-report. Steps 1--3 are complete on DeepSeek-Coder-1.3B for every method except dense
-retrieval, and are reported in Section~\ref{sec:results}. Step 4 is designed
-(Section~\ref{sec:selector}) but not yet built. Before the final report, we will build the
-selector, add dense retrieval, and run the CrossCodeEval test.
+We answer them in two passes. In pass 1 we built an evaluation harness on
+RepoBench~\cite{liu2023repobench} and ran DeepSeek-Coder~\cite{guo2024deepseekcoder} at 1.3B
+and 5.7B parameters, varying only the cross-file context: three ways of filling the budget
+(whole BM25-ranked snippets, shortened snippets, and signature maps) at five budgets from 256
+to 4,096 tokens. In pass 2 we used the per-example outcomes of pass 1 as labels and trained
+logistic-regression and gradient-boosted selectors that choose a method and budget for each
+example from seven features computed before generation. We judge them by the accuracy they
+buy per token, against the fixed strategies. Finally, we repeated the main comparison on
+held-out CrossCodeEval~\cite{ding2023crosscodeeval} examples.
 
-Given a partially written Python source file, candidate code snippets from other files in
-the repository, and a budget of $N$ tokens, the solution must construct an input that lets a
-pretrained language model predict the next line of code as accurately as possible. We study
-how context retrieval methods affect accuracy across budgets, whether cross-file context
-consistently helps, and whether a trained classifier can select a method and budget for each
-example and outperform a single fixed strategy.
+Our main findings are:
+\begin{itemize}
+\setlength{\itemsep}{0pt}
+\item Cross-file context helps at every budget and for both model sizes, and whole snippets
+  ranked by BM25 are the best fixed choice: $+3.60$ ES on RepoBench at 4,096 tokens and
+  $+5.91$ ES on CrossCodeEval.
+\item Shorter snippets do not win at small budgets, and signature maps neither beat BM25 nor
+  save tokens. The 5.7B model is stronger without context but gains about the same amount
+  from it as the 1.3B model.
+\item The selectors do not beat the fixed strategies. Context changes the result on only half
+  of the examples, the features barely separate the two halves, and the per-example oracle
+  (72.7 ES at 440 tokens, against 65.2 at 3,326 for the best fixed arm) shows that the missing
+  piece is a signal for \emph{whether} context will help.
+\end{itemize}
 
 %-------------------------------------------------------------------------
 \section{Related Work}
@@ -102,7 +117,8 @@ line, and the two combined. Each example comes with candidate snippets from othe
 the index of the one the next line actually uses (the \emph{gold} snippet).
 CrossCodeEval~\cite{ding2023crosscodeeval} builds examples that cannot be completed without
 cross-file context and ships retrieval results instead of a labeled candidate set. We use
-RepoBench because both our oracle and our selector labels depend on the gold index.
+RepoBench for development because both our oracle and our selector labels depend on the gold
+index, and CrossCodeEval as a held-out test of the main pass-1 result.
 
 \textbf{What fills the context.} RepoCoder~\cite{zhang2023repocoder} showed that retrieving
 similar code from the repository, and retrieving again with the model's first draft as the
@@ -151,6 +167,14 @@ about 1,400 tokens long, so the full candidate set is several times larger than 
 budget, and the budget, not the supply of candidates, is what binds. RepoBench assigns each
 example a length level by its total context size; the nine levels from 2k to 128k tokens are
 roughly balanced in our sample (1.6--13.4\% each).
+
+For the held-out test we use the Python line-completion split of
+CrossCodeEval~\cite{ding2023crosscodeeval} (2,665 examples), pinned to one upstream commit
+and checked against published SHA-256 digests, from which we draw a frozen sample of 500
+(seed 0). CrossCodeEval has no gold-snippet index; instead each example ships up to five
+10-line chunks that the authors' BM25 retriever found using only the last lines of the prompt
+(their ``RG-1'' setting), so no reference text leaks into retrieval. Our methods select
+among those supplied chunks.
 
 \begin{table}[t]
 \begin{center}
@@ -219,9 +243,20 @@ label accuracy says little about ES.
 \section{Methods}
 \label{sec:methods}
 
-\todo{Pipeline diagram (pass 1 runs $\rightarrow$ selector dataset $\rightarrow$ features $\rightarrow$ LR/GBT $\rightarrow$ $\lambda$ policy $\rightarrow$ ES vs tokens).}
+\begin{figure*}[t]
+\begin{center}
+   \includegraphics[width=\textwidth]{fig_pipeline.pdf}
+\end{center}
+   \caption{The two-pass pipeline. Pass 1 runs the frozen model with every context method and
+   budget and scores each completion; its per-example outcomes on the 2,000 RepoBench examples
+   become the selector's labels. Pass 2 trains LR and GBT selectors on seven pre-generation
+   features under repository-grouped cross-validation, turns their scores into a cost-aware
+   policy, and compares the policies with the fixed arms on ES against tokens. CrossCodeEval is
+   used only as a held-out test of pass 1.}
+\label{fig:pipeline}
+\end{figure*}
 
-Our approach has two passes. Pass 1 fixes the model and varies only what fills the context
+Our approach has two passes (Figure~\ref{fig:pipeline}). Pass 1 fixes the model and varies only what fills the context
 budget, which isolates the effect of the context itself. Pass 2 uses the per-example outcomes
 of pass 1 as labels and asks whether a cheap classifier can choose the context for each
 example better than any single fixed choice.
@@ -325,9 +360,15 @@ whether cheap pre-generation features carry any signal at all about when context
 \section{Experiments}
 \label{sec:results}
 
-\todo{Rubric 20\%: pass 1 on both model sizes (1.3B and 5.7B, branch report\_5.7B\_model), the selector against the fixed arms on ES and tokens, the cross-validation setup (folds grouped by repository), feature-signal results (PR \#58), qualitative completions and failure modes (branch qualitative-completions). A figure or table for each.}
+We report pass 1 on the 1.3B model (Section~\ref{sec:pass1}), the same comparison at 5.7B
+(Section~\ref{sec:size}), the held-out CrossCodeEval test (Section~\ref{sec:cce}), the
+selector (Section~\ref{sec:selector-results}), and worked examples of where context fixes or
+breaks a completion (Section~\ref{sec:qualitative}). Every run was made on one machine with
+an NVIDIA RTX 3090 (24\,GB), one run at a time, so generation times are comparable across
+runs.
 
 \subsection{Context Methods Across Budgets}
+\label{sec:pass1}
 
 We ran DeepSeek-Coder-1.3B in 4-bit on RepoBench's Python \texttt{cross\_file\_first} subset,
 using a frozen random sample of 500 examples and 2,000 examples that pool those 500 with 1,500
@@ -335,7 +376,8 @@ more drawn without overlap. The budget curves (Figure~\ref{fig:curves}) use the 
 differences use a paired bootstrap (10,000 resamples) with 95\% intervals, and EM differences
 use an exact McNemar test with Holm correction across the methods at each budget. Repeating
 our first run at $N=512$ gave identical predictions on all 500 examples for each of the four
-methods checked.
+methods checked, and a complete rerun of every RepoBench run in this paper, on the same machine,
+reproduced every prediction exactly.
 
 \begin{figure}[t]
 \begin{center}
@@ -370,26 +412,235 @@ at $N=4096$, against 0.32\,s for BM25 short and 0.38\,s for signature maps. With
 GPU memory footprint we sampled for the process was 5.5\,GB, within the 8\,GB of our target laptop GPU.
 
 \subsection{Model Size}
+\label{sec:size}
 
-\todo{1.3B against 5.7B: paired ES gains with bootstrap intervals, gain differences, EM, latency, GPU memory.}
+We repeated pass 1 with DeepSeek-Coder-5.7B-MQA, also in 4-bit, on the frozen 500 examples
+at all five budgets, and compared it with the 1.3B runs on the same examples. Each model's gains are paired against its own no-context baseline, and the
+difference between the two gains is bootstrapped over the same examples.
+
+\begin{figure*}[t]
+\begin{center}
+   \includegraphics[width=\textwidth]{fig16_model_delta.pdf}
+\end{center}
+   \caption{Paired ES gain over each model's own no-context baseline on the same 500
+   examples, by budget. Shading is pointwise 95\% bootstrap intervals (10,000 resamples).}
+\label{fig:size}
+\end{figure*}
+
+\textbf{The larger model is stronger, but does not gain more from context.} Without context,
+5.7B reaches 64.4 ES and 18.4\% EM against 62.4 and 17.2\% for 1.3B. Context then adds about
+the same to both (Figure~\ref{fig:size}): at $N=512$, BM25 long adds $+2.68$ $[+1.30, +4.08]$
+for 1.3B and $+2.09$ $[+0.61, +3.62]$ for 5.7B. For none of the 20 method-and-budget pairs
+does the difference in gain (5.7B minus 1.3B) have an interval excluding zero; the largest is
+the oracle at $N=2048$, $+1.76$ $[-0.15, +3.69]$. The differences are positive for the oracle
+at every budget, which hints that the larger model uses a correct snippet somewhat better,
+but 500 examples cannot resolve differences of one or two ES points.
+
+\textbf{The method ranking holds.} At 5.7B, BM25 long and short are again close, the oracle
+leads every budget, and signature maps trail both BM25 methods up to $N=1024$ ($+1.32$
+$[+0.04, +2.57]$ at $N=256$), draw level at $N=2048$, and fall behind BM25 long again at
+$N=4096$ ($+2.49$ against $+3.58$). EM gains are larger at 5.7B: at $N=4096$, BM25 long raises
+EM from 18.4\% to 26.0\%, against 17.2\% to 21.2\% for 1.3B.
+
+\textbf{Cost.} The 5.7B model's median generation time is 2.2--2.7 times that of 1.3B: 0.58\,s
+against 0.26\,s with no context, and 1.41\,s against 0.55\,s for BM25 long at $N=4096$. Its
+peak process memory, sampled every 30 seconds, was 4,974--6,528\,MiB in every run except BM25
+and the oracle at $N=4096$, which reached 9,220\,MiB. The 5.7B model therefore fits our
+8\,GB target up to $N=2048$, but not with 4,096 tokens of whole snippets.
+
+\subsection{Held-Out Test on CrossCodeEval}
+\label{sec:cce}
+
+To check that the pass-1 result is not specific to RepoBench, we ran the 1.3B model with no
+context and with BM25 long on the frozen 500 CrossCodeEval examples, at $N=512$ and
+$N=4096$ (Table~\ref{tab:cce}). The configuration was fixed before the run, and
+the no-context predictions were identical in both runs.
+
+\begin{table}[t]
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{|r|l|r|r|c|}
+\hline
+$N$ & Method & EM (\%) & ES & $\Delta$ES (95\% CI) \\
+\hline\hline
+-- & No context & 5.8 & 59.0 & -- \\
+512 & BM25 long & 13.6 & 64.9 & $+5.91$ $[+4.27, +7.61]$ \\
+4096 & BM25 long & 13.8 & 64.6 & $+5.58$ $[+3.88, +7.33]$ \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Held-out CrossCodeEval Python, 500 frozen examples, DeepSeek-Coder-1.3B in 4-bit.
+$\Delta$ES is paired against no context. Both EM gains are significant (exact McNemar,
+Holm-corrected $p < 10^{-8}$).}
+\label{tab:cce}
+\end{table}
+
+Context helps more here than on RepoBench: $+5.91$ ES and EM more than doubled, from 5.8\%
+to 13.6\%, with 43 examples fixed and 4 broken at $N=512$. This is what CrossCodeEval is
+built for, since its examples were filtered to need cross-file context. The two budgets are
+indistinguishable because the supplied chunks run out: BM25 long uses a mean of 496 tokens at
+$N=512$ and only 670 at $N=4096$. On this benchmark, as on RepoBench, a small budget filled
+with lexically retrieved code captures most of the gain.
 
 \subsection{Selector}
+\label{sec:selector-results}
 
-\todo{Matched-cost ES, the $\lambda$ sweep curve, the paired bootstrap against the best fixed arm, and the null result.}
+\textbf{The features carry almost no signal.} Before training a selector, we asked whether
+each feature separates the examples where context helps from those where it does not, using
+the same repository-grouped folds. Single features reach a held-out AUC of 0.48 to 0.52 (the
+best is the top BM25 score, 0.524), and logistic regression on all seven reaches $0.542 \pm
+0.012$ across folds. That is above chance, but far too weak to route examples well.
+
+\textbf{No selector beats a fixed arm.} Figure~\ref{fig:selector} and
+Table~\ref{tab:selector} show the selectors on the plane of mean ES against mean context
+tokens, pooled over the five held-out folds. The two arm classifiers predict no context for
+almost every example, since it is the plurality label and the features cannot overrule it;
+they sit at the no-context point, 3.6 ES below the best fixed arm. The gates do better: the
+GBT gate sends 63\% of examples to context (BM25 long at $N=4096$, the best arm on the
+training folds) and reaches 64.2 ES at 2,204 tokens. That is still 1.00 $[0.49, 1.50]$ ES
+below BM25 long at $N=4096$, and 0.74 below the hull of fixed arms at the same cost. At the
+matched cost of 503 tokens, both gates reach 62.3 ES against 63.8 for BM25 long at $N=512$.
+Along the whole $\lambda$ sweep, no selector rises above the hull, and the gate is below the
+best fixed arm in every one of the five folds.
+
+\textbf{The gates are no better than chance.} A gate that sends the same fraction of
+examples to context at random, with no features at all, scores 0.34 $[-0.07, +0.74]$ ES
+lower than the GBT gate and 0.28 $[-0.15, +0.69]$ lower than the LR gate: the features do
+not measurably improve on a coin flip. We also tried, in hindsight, every other fixed arm as
+the gate's context arm; the best case, the LR gate with BM25 long at $N=256$, is 0.30 ES above
+the hull, but choosing the arm on test results makes that an upper bound, not a result.
+
+\textbf{What a selector would need.} The ceiling is high. A perfect gate, which knows for
+each example whether context helps and otherwise uses the same BM25 long arm at $N=4096$,
+would reach 68.3 ES at 1,069 tokens: 3.2 ES above the best fixed arm at a third of its cost.
+The per-example oracle reaches 72.7 at 440 tokens. Most of that headroom comes from the
+\emph{whether} decision, not from choosing among methods and budgets, and it is exactly the
+decision our features cannot make. They describe the repository and the retrieval, but not
+whether the model is already confident in the next line, which is what decides whether
+context can change it.
+
+\begin{figure}[t]
+\begin{center}
+   \includegraphics[width=\linewidth]{fig_selector_pareto.pdf}
+\end{center}
+   \caption{Mean ES against mean context tokens on the 2,000 examples, pooled over five
+   repository-grouped test folds. Points are fixed arms, labeled by budget; lines are the
+   selectors' $\lambda$ sweeps. The dotted line marks the matched cost of 503 tokens. The
+   per-example oracle (star) is the hindsight ceiling.}
+\label{fig:selector}
+\end{figure}
+
+\begin{table}[t]
+\begin{center}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{|l|r|r|c|}
+\hline
+Policy & ES & Tokens & $\Delta$ES vs best fixed \\
+\hline\hline
+No context & 61.6 & 0 & -- \\
+BM25 long @512 & 63.8 & 503 & -- \\
+\textbf{BM25 long @4096} & 65.2 & 3,326 & -- \\
+Random arm (expected) & 63.5 & 896 & -- \\
+\hline
+LR arm & 61.5 & 6 & $-3.61$ $[-4.42, -2.78]$ \\
+GBT arm & 61.6 & 0 & $-3.60$ $[-4.42, -2.78]$ \\
+LR gate & 63.8 & 1,763 & $-1.35$ $[-1.90, -0.80]$ \\
+GBT gate & 64.2 & 2,204 & $-1.00$ $[-1.50, -0.49]$ \\
+\hline
+Perfect gate & 68.3 & 1,069 & -- \\
+Per-example oracle & 72.7 & 440 & -- \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Selectors at $\lambda = 0$ against fixed arms on the 2,000 examples, pooled over
+the held-out folds. Tokens are mean context tokens used. The last column is a paired
+bootstrap against the best fixed arm (bold), with 95\% intervals; GBT results are means over
+three seeds. The perfect gate and the oracle use test outcomes and are ceilings, not
+selectors.}
+\label{tab:selector}
+\end{table}
 
 \subsection{Qualitative Analysis and Failure Modes}
+\label{sec:qualitative}
 
-\todo{Worked completions where context fixed the line or misled the model.}
+To see how context changes a completion, we took the examples whose exact match flips
+between no context and BM25 long at $N=4096$: 165 fixed by the context and 41 broken by it,
+out of 2,000. For each flip we found the retrieved line that explains the change, which a
+fixed rule located for 117 of the fixes and 18 of the breaks.
+
+\textbf{Fixes.} The fixes fall into three kinds. The model \emph{copies}: in
+\texttt{shmessy}, the next line is a method header that appears word for word in the base
+class's file, and with that file in context the model writes
+\texttt{def validate(self, data: ndarray) -> Optional[InferredField]:} instead of
+\texttt{@staticmethod}. The model \emph{uses a definition}: in \texttt{hourlynews}, the
+retrieved \texttt{headline\_generator.py} defines \texttt{generate\_headlines(podcast\_script,
+model\_name, temperature, seed, key)}, a name the open file never mentions, and the model
+calls it with exactly those arguments. The model \emph{follows a usage}: in \texttt{cpl}, it
+guesses \texttt{storage.save\_episode(...)} without context, but a retrieved line calling
+\texttt{storage.save\_data(...)} with a path join leads it to the exact target.
+
+\textbf{Breaks.} The breaks share one pattern: a salient name in the retrieved code pulls the
+model away from a line it already had right. In \texttt{DG-TTA}, the model correctly predicts
+\texttt{if wandb\_run\_is\_available():} without context, but given a file that defines
+\texttt{tta\_main}, it writes \texttt{tta\_main(**kwargs)}. In \texttt{Project-BayesDAG}, it
+predicts the parameter \texttt{dataset: Dataset,} correctly, then copies a richer
+\texttt{Union[Dataset, CausalDataset, SparseDataset]} type from a different function.
+
+The two lists explain the selector result. Context helps when the model lacks a name and
+hurts when the model already had the line; both depend on the model's own uncertainty about
+the next line, which none of our seven features measures. Fixes outnumber breaks four to one,
+which is why always adding context is the strong fixed baseline.
 
 %-------------------------------------------------------------------------
 \section{Limitations}
 
-\todo{Rubric 5\%: where the method works and where it does not. One model family, RepoBench's supplied candidates and the cross\_file\_first subset, Python only, greedy decoding, 4-bit quantization; whether CrossCodeEval was run.}
+\textbf{Models and decoding.} We tested one model family, DeepSeek-Coder, at two sizes, both
+in 4-bit quantization with greedy decoding of a single line. Full-precision models, other
+families with different pretraining on cross-file data, and multi-line completion may
+behave differently. The 5.7B comparison uses 500 examples, enough to rank methods but not to
+resolve gain differences of one or two ES points.
+
+\textbf{Context.} All RepoBench methods choose among the candidates RepoBench supplies, and
+all CrossCodeEval runs among its five pre-retrieved chunks, so neither tests retrieval over a
+whole repository. We used only the \texttt{cross\_file\_first} subset, Python only, and did
+not build dense retrieval. The oracle gives the gold snippet only on RepoBench.
+
+\textbf{Held-out test.} CrossCodeEval was run with the 1.3B model, two methods, and two
+budgets; it confirms the main pass-1 finding but does not repeat the full sweep or the
+selector.
+
+\textbf{Selector.} Our features were limited to cheap quantities computed before generation,
+and the selectors to logistic regression and gradient-boosted trees on 2,000 examples. The
+labels are dominated by ties, so the 16-way classification task is noisy. A null result
+for these features does not rule out a selector with access to the model's own confidence.
+Timing and memory measurements come from one GPU and will differ on others.
 
 %-------------------------------------------------------------------------
 \section{Conclusion}
 
-\todo{Rubric 5\%: key results, what we learned, and future work (dense retrieval, the MLP selector with confidence and embedding features, CrossCodeEval, tree-sitter import resolution).}
+For a small, frozen code model with a budget of 256 to 4,096 tokens, the simplest method was
+the best: whole snippets ranked by BM25 improved every budget, on RepoBench and on held-out
+CrossCodeEval, at both model sizes. Shortening snippets or reducing them to signatures did
+not help, even at small budgets where we expected it to, and a model four times larger
+gained about the same from context. Most of the gain is available at small budgets: going from
+2,048 to 4,096 tokens adds 0.35 ES for nearly twice the context.
+
+The selector did not beat a fixed choice, and the reason is instructive. The decision that
+matters is whether context will change the next line, not which context to use, and that
+depends on what the model already knows. Features of the repository and the retrieval
+predict it barely better than chance (AUC 0.54), and selectors built on them fall below the
+fixed strategies at every cost. A perfect version of that decision would gain 3.2 ES at a
+third of the tokens, so the opportunity is real.
+
+Future work follows from this. The most direct step is a no-context confidence feature, the
+model's own probability for its first draft, which costs one short generation and measures
+exactly what our features miss; with it, a multilayer perceptron selector over UniXcoder
+embeddings of the prefix and top candidate, which we designed but did not build, becomes
+worth training. Beyond that: dense retrieval over the whole repository rather than the
+supplied candidates, import resolution with tree-sitter as a structural source of
+candidates, and the full sweep and selector on CrossCodeEval and on other model families.
 
 {\small
 \bibliographystyle{ieee}
