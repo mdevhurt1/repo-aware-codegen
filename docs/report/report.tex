@@ -58,14 +58,15 @@ ENPM703, Group 2
    RepoBench examples, every strategy improves on no context at every budget. Whole snippets
    ranked by BM25 perform best among methods without access to the gold snippet, raising
    edit similarity by 3.60 points (95\% CI $[2.79, 4.43]$) and exact match from 15.8\% to
-   22.0\% at 4,096 tokens; on CrossCodeEval the same method gains 5.91 points. Neither
-   shorter snippets nor signature maps beat them, and the 5.7B model gains about as much
-   from context as the 1.3B model. The selector does not beat a fixed choice. Context changes
-   the outcome on only half of the examples, and seven features computed before generation
+   22.0\% at 4,096 tokens, at twice the median generation time (0.51\,s against 0.26\,s);
+   on CrossCodeEval it gains 5.91 points at 512 tokens. Neither
+   shorter snippets nor signature maps beat them, and the 5.7B model's ES gain from context
+   is close to the 1.3B model's. The selector does not beat a fixed choice. Context improves
+   the line on only half of the examples, and seven features computed before generation
    barely predict which half (AUC 0.54), so every selector we trained falls below the
-   trade-off curve that fixed strategies already reach. Knowing \emph{whether} context will
-   help is worth more than knowing \emph{which} context, and it needs a stronger signal than
-   cheap surface features provide.
+   trade-off curve that fixed strategies already reach. Knowing perfectly whether BM25 long at
+   4,096 tokens helps would gain 3.2 ES at a third of the tokens, but making it needs a stronger signal
+   than cheap surface features provide.
 \end{abstract}
 
 %%%%%%%%% BODY TEXT
@@ -74,8 +75,11 @@ ENPM703, Group 2
 Code completion models mostly see the open file, but real code calls functions and classes
 defined elsewhere in the repository. Adding cross-file context improves generation, but the
 context window has a limited budget, and every token of context adds latency and cost to
-each request. This matters most for small models that run locally, where both the window 
-and the compute are reduced when compared to cloud hosted services.
+each request. This matters most for small models that run locally, where both the window
+and the compute are reduced when compared to cloud-hosted services. Prior work either
+fine-tunes the code model to decide when to retrieve~\cite{wu2024repoformer} or learns online
+which retrieval perspective to use~\cite{tan2024procc}; we keep the model frozen and train a
+cheap offline classifier that picks both the method and the budget, on limited hardware.
 
 Given a partially written Python source file, candidate code snippets from other files in the
 repository, and a budget of $N$ tokens, the solution must construct an input that lets a
@@ -98,14 +102,13 @@ Our main findings are:
 \setlength{\itemsep}{0pt}
 \item Cross-file context helps at every budget and for both model sizes, and whole snippets
   ranked by BM25 are the best fixed choice: $+3.60$ ES on RepoBench at 4,096 tokens and
-  $+5.91$ ES on CrossCodeEval.
-\item Shorter snippets do not win at small budgets, and signature maps neither beat BM25 nor
-  save tokens. The 5.7B model is stronger without context but gains about the same amount
-  from it as the 1.3B model.
-\item The selectors do not beat the fixed strategies. Context changes the result on only half
-  of the examples, the features barely separate the two halves, and the per-example oracle
-  (72.7 ES at 440 tokens, against 65.2 at 3,326 for the best fixed arm) shows that the missing
-  piece is a signal for \emph{whether} context will help.
+  $+5.91$ ES on CrossCodeEval at 512.
+\item Shorter snippets do not win at small budgets, and signature maps do not beat BM25. The 5.7B model is stronger without context, and its ES gain
+  from context is close to the 1.3B model's.
+\item The selectors do not beat the fixed strategies. Context improves the line on only half
+  of the examples and the features barely separate the two halves. A perfect gate on
+  \emph{whether} BM25 long at 4,096 helps would reach 68.3 ES at 1,069 tokens, against 65.2 at 3,326 for
+  the best fixed arm, and the per-example oracle 72.7 at 440.
 \end{itemize}
 
 %-------------------------------------------------------------------------
@@ -117,8 +120,7 @@ line, and the two combined. Each example comes with candidate snippets from othe
 the index of the one the next line actually uses (the \emph{gold} snippet).
 CrossCodeEval~\cite{ding2023crosscodeeval} builds examples that cannot be completed without
 cross-file context and ships retrieval results instead of a labeled candidate set. We use
-RepoBench for development because both our oracle and our selector labels depend on the gold
-index, and CrossCodeEval as a held-out test of the main pass-1 result.
+RepoBench for development because our oracle depends on the gold index, and CrossCodeEval as a held-out test of the main pass-1 result.
 
 \textbf{What fills the context.} RepoCoder~\cite{zhang2023repocoder} showed that retrieving
 similar code from the repository, and retrieving again with the model's first draft as the
@@ -164,9 +166,9 @@ We draw a frozen random sample of 500 examples (seed 0), and a further 1,500 wit
 (seed 1); together they form the 2,000-example pool used for the budget curves and the
 selector. Table~\ref{tab:data} summarizes both. An example has a median of 8 candidates, each
 about 1,400 tokens long, so the full candidate set is several times larger than our largest
-budget, and the budget, not the supply of candidates, is what binds. RepoBench assigns each
-example a length level by its total context size; the nine levels from 2k to 128k tokens are
-roughly balanced in our sample (1.6--13.4\% each).
+budget; whole snippets usually fill it, while shortened snippets and signatures run out first. RepoBench assigns each
+example a length level by its total context size; the nine levels from 2k to 128k tokens each
+hold 1.6--13.4\% of our sample.
 
 For the held-out test we use the Python line-completion split of
 CrossCodeEval~\cite{ding2023crosscodeeval} (2,665 examples), pinned to one upstream commit
@@ -181,8 +183,9 @@ among those supplied chunks.
 \small
 \begin{tabular}{|l|r|r|}
 \hline
-Statistic & 500 & 2,000 \\
+Statistic & \multicolumn{2}{c|}{Sample} \\
 \hline\hline
+Examples & 500 & 2,000 \\
 Repositories & 360 & 943 \\
 Candidates per example (mean / median) & 10.8 / 8 & 11.1 / 8 \\
 Candidate snippet tokens (mean) & 1,468 & 1,411 \\
@@ -203,8 +206,9 @@ All context methods draw only from the candidates RepoBench supplies with each e
 the selection and the encoding differ (Section~\ref{sec:methods}). BM25 ranks the candidates
 against the last 5 lines before the cursor, with identifiers split on snake\_case and
 camelCase into lowercase words. A budget of $N$ tokens is counted with the model's own tokenizer, and the import
-statements do not count against it. Methods take units in rank order until one would cross
-the budget, then keep the longest prefix of that unit that still fits. RepoBench examples
+statements do not count against it. BM25 long and short take units in rank order until one would cross
+the budget, then keep the longest prefix of that unit that still fits. The signature map takes
+stubs in RepoBench's candidate order and skips any stub that would cross the budget. RepoBench examples
 whose candidate snippets are empty or share no tokens with the query get a BM25 score of 0
 rather than being dropped, so all 2,000 examples are kept.
 
@@ -214,8 +218,8 @@ The completion models are DeepSeek-Coder-1.3B-Base~\cite{guo2024deepseekcoder} a
 larger DeepSeek-Coder-5.7B-MQA-Base from the same family, both frozen and loaded in 4-bit NF4
 quantization. The prompt is the cross-file block (at most $N$ tokens, $N \in \{256, 512,
 1024, 2048, 4096\}$), then the import statements, then the in-file code up to the cursor. The
-model decodes greedily for at most 64 new tokens and stops at the first newline, so the
-output is a single line of code, compared with the target as a string.
+model decodes greedily for at most 64 new tokens, skipping blank, comment-only, and docstring
+lines, and returns the first line of code, compared with the target as a string.
 
 The selector's input is a 7-dimensional feature vector per example
 (Section~\ref{sec:selector}) and its output is one of 16 \emph{arms}: no context, or one of
@@ -230,7 +234,8 @@ Exact Match (EM), whether the predicted line equals the target after whitespace
 normalization, and Edit Similarity (ES), a normalized string similarity between the
 predicted and target lines on a 0--100 scale. We also record context tokens actually used and generation time. Method differences
 are paired: a bootstrap over examples (10,000 resamples, 95\% intervals) for ES, and an exact
-McNemar test with Holm correction for EM.
+McNemar test with Holm correction for EM. Both treat examples as independent, although
+examples from one repository are correlated, so the intervals are somewhat narrow.
 
 The selector classifiers minimize cross-entropy (log loss): logistic regression directly,
 and gradient-boosted trees through the multinomial deviance they fit stage by stage.
@@ -280,7 +285,7 @@ No context & Nothing (floor) \\
 BM25 long & Whole candidate snippets, ranked by lexical match \\
 BM25 short & First 10 lines of each candidate, ranked by lexical match \\
 Signature map & Function and class signatures parsed with tree-sitter, written as \texttt{.pyi}-style stubs \\
-Oracle & The gold snippet first, then the BM25 long or short rule (ceiling) \\
+Oracle & The gold snippet first, then the BM25 long rule \\
 \hline
 \end{tabular}
 \end{center}
@@ -294,7 +299,7 @@ first 10 lines, which often hold the imports, class header, and first definition
 into a small budget. The signature map goes further, keeping every function and class
 signature in a candidate, with decorators and class attributes, and dropping the bodies, as in
 RepoFuse's rationale context. The oracle places the gold snippet first and fills the rest with
-the BM25 rule, which bounds what better retrieval could add. The model is loaded in 4-bit so
+the BM25 long rule, which estimates what better retrieval could add. The model is loaded in 4-bit so
 that the 1.3B model fits a laptop GPU with 8\,GB of memory.
 
 \subsection{Pass 2: Context Selector}
@@ -326,7 +331,8 @@ GBT is trained with three seeds and the results averaged.
 \textbf{Repository-grouped cross-validation.} Examples from the same repository share code
 and naming conventions, so a random split would let a selector memorize repositories. We split
 the 2,000 examples into five folds by repository: each test fold holds 400 examples from about
-189 repositories, none of which appears in training. Within each outer training split, the
+189 repositories, none of which appears in training, so each outer split trains on 1,600
+examples (1,200 for fitting and 400 for validation) and tests on 400. Within each outer training split, the
 next fold serves as validation for choosing hyperparameters, and the model is then refit on
 all four training folds. Test outcomes never choose hyperparameters, the gate's context arm,
 feature scaling, or the token costs.
@@ -399,7 +405,7 @@ $+1.61$ $[+0.88, +2.35]$ at $N=4096$, where EM is 22.0\% against 18.9\%. BM25 sh
 because it runs out of candidates, using a mean of 1,199 tokens at $N=4096$ against 3,326 for
 long.
 
-\textbf{Signature maps trail BM25 long and do not save tokens.} Their ES gain falls below BM25
+\textbf{Signature maps trail BM25 long.} Their ES gain falls below BM25
 long from $N=512$ upward, reaching $-1.52$ $[-2.30, -0.74]$ at $N=4096$. At $N=2048$ and $4096$
 they match BM25 short (ES difference $+0.10$ at both) while using slightly more tokens (1,086
 against 1,042, and 1,459 against 1,199).
@@ -407,8 +413,8 @@ against 1,042, and 1,459 against 1,199).
 \textbf{The oracle shows small room for better retrieval.} Placing the gold snippet first adds
 $+0.79$ to $+1.27$ ES over BM25 long at the same budget, with every interval above zero.
 
-\textbf{Cost.} Median generation time rises from 0.24\,s with no context to 0.48\,s for BM25 long
-at $N=4096$, against 0.32\,s for BM25 short and 0.38\,s for signature maps. With 1.3B, the largest
+\textbf{Cost.} Median generation time rises from 0.26\,s with no context to 0.51\,s for BM25 long
+at $N=4096$, against 0.35\,s for BM25 short and 0.38\,s for signature maps. With 1.3B, the largest
 GPU memory footprint we sampled for the process was 5.5\,GB, within the 8\,GB of our target laptop GPU.
 
 \subsection{Model Size}
@@ -436,14 +442,14 @@ the oracle at $N=2048$, $+1.76$ $[-0.15, +3.69]$. The differences are positive f
 at every budget, which hints that the larger model uses a correct snippet somewhat better,
 but 500 examples cannot resolve differences of one or two ES points.
 
-\textbf{The method ranking holds.} At 5.7B, BM25 long and short are again close, the oracle
-leads every budget, and signature maps trail both BM25 methods up to $N=1024$ ($+1.32$
-$[+0.04, +2.57]$ at $N=256$), draw level at $N=2048$, and fall behind BM25 long again at
+\textbf{The method ranking is similar.} At 5.7B, BM25 long and short are again close, the oracle
+leads every budget, and the signature map's gain over no context trails both BM25 methods' up
+to $N=1024$ ($+1.32$ $[+0.04, +2.57]$ at $N=256$), draw level at $N=2048$, and fall behind BM25 long again at
 $N=4096$ ($+2.49$ against $+3.58$). EM gains are larger at 5.7B: at $N=4096$, BM25 long raises
 EM from 18.4\% to 26.0\%, against 17.2\% to 21.2\% for 1.3B.
 
 \textbf{Cost.} The 5.7B model's median generation time is 2.2--2.7 times that of 1.3B: 0.58\,s
-against 0.26\,s with no context, and 1.41\,s against 0.55\,s for BM25 long at $N=4096$. Its
+against 0.26\,s with no context, and 1.41\,s against 0.55\,s for BM25 long at $N=4096$, on the 500 examples. Its
 peak process memory, sampled every 30 seconds, was 4,974--6,528\,MiB in every run except BM25
 and the oracle at $N=4096$, which reached 9,220\,MiB. The 5.7B model therefore fits our
 8\,GB target up to $N=2048$, but not with 4,096 tokens of whole snippets.
@@ -504,21 +510,22 @@ matched cost of 503 tokens, both gates reach 62.3 ES against 63.8 for BM25 long 
 Along the whole $\lambda$ sweep, no selector rises above the hull, and the gate is below the
 best fixed arm in every one of the five folds.
 
-\textbf{The gates are no better than chance.} A gate that sends the same fraction of
+\textbf{The gates are not measurably better than chance.} A gate that sends the same fraction of
 examples to context at random, with no features at all, scores 0.34 $[-0.07, +0.74]$ ES
 lower than the GBT gate and 0.28 $[-0.15, +0.69]$ lower than the LR gate: the features do
 not measurably improve on a coin flip. We also tried, in hindsight, every other fixed arm as
 the gate's context arm; the best case, the LR gate with BM25 long at $N=256$, is 0.30 ES above
-the hull, but choosing the arm on test results makes that an upper bound, not a result.
+the hull. Choosing the arm on test results makes that an upper bound, not a result.
 
 \textbf{What a selector would need.} The ceiling is high. A perfect gate, which knows for
-each example whether context helps and otherwise uses the same BM25 long arm at $N=4096$,
+each example whether BM25 long at $N=4096$ beats no context and uses it only then,
 would reach 68.3 ES at 1,069 tokens: 3.2 ES above the best fixed arm at a third of its cost.
-The per-example oracle reaches 72.7 at 440 tokens. Most of that headroom comes from the
-\emph{whether} decision, not from choosing among methods and budgets, and it is exactly the
-decision our features cannot make. They describe the repository and the retrieval, but not
-whether the model is already confident in the next line, which is what decides whether
-context can change it.
+The per-example oracle reaches 72.7 at 440 tokens. The \emph{whether} decision alone
+recovers 3.2 of the oracle's 7.6 ES of headroom at a third of the cost; the rest needs a
+per-example choice of method and budget too. Our features cannot make even the first
+decision. They describe the repository and the retrieval, but not whether the model is
+already confident in the next line, which we suspect is what decides whether context can
+change it.
 
 \begin{figure}[t]
 \begin{center}
@@ -557,8 +564,8 @@ Per-example oracle & 72.7 & 440 & -- \\
 \caption{Selectors at $\lambda = 0$ against fixed arms on the 2,000 examples, pooled over
 the held-out folds. Tokens are mean context tokens used. The last column is a paired
 bootstrap against the best fixed arm (bold), with 95\% intervals; GBT results are means over
-three seeds. The perfect gate and the oracle use test outcomes and are ceilings, not
-selectors.}
+three seeds. The random arm is the expectation of a uniform choice among the 16 arms. The
+perfect gate and the oracle use test outcomes and are ceilings, not selectors.}
 \label{tab:selector}
 \end{table}
 
@@ -568,7 +575,8 @@ selectors.}
 To see how context changes a completion, we took the examples whose exact match flips
 between no context and BM25 long at $N=4096$: 165 fixed by the context and 41 broken by it,
 out of 2,000. For each flip we found the retrieved line that explains the change, which a
-fixed rule located for 117 of the fixes and 18 of the breaks.
+fixed rule located for 117 of the fixes and 18 of the breaks. Appendix~\ref{app:qualitative}
+gives each example below in full.
 
 \textbf{Fixes.} The fixes fall into three kinds. The model \emph{copies}: in
 \texttt{shmessy}, the next line is a method header that appears word for word in the base
@@ -599,7 +607,7 @@ which is why always adding context is the strong fixed baseline.
 \textbf{Models and decoding.} We tested one model family, DeepSeek-Coder, at two sizes, both
 in 4-bit quantization with greedy decoding of a single line. Full-precision models, other
 families with different pretraining on cross-file data, and multi-line completion may
-behave differently. The 5.7B comparison uses 500 examples, enough to rank methods but not to
+behave differently. The 5.7B comparison uses 500 examples, enough to compare methods broadly but not to
 resolve gain differences of one or two ES points.
 
 \textbf{Context.} All RepoBench methods choose among the candidates RepoBench supplies, and
@@ -615,23 +623,25 @@ selector.
 and the selectors to logistic regression and gradient-boosted trees on 2,000 examples. The
 labels are dominated by ties, so the 16-way classification task is noisy. A null result
 for these features does not rule out a selector with access to the model's own confidence.
+We did not run a learning curve over growing fractions of the training data, so we cannot
+say whether more labeled examples would help.
 Timing and memory measurements come from one GPU and will differ on others.
 
 %-------------------------------------------------------------------------
 \section{Conclusion}
 
 For a small, frozen code model with a budget of 256 to 4,096 tokens, the simplest method was
-the best: whole snippets ranked by BM25 improved every budget, on RepoBench and on held-out
-CrossCodeEval, at both model sizes. Shortening snippets or reducing them to signatures did
+the best: whole snippets ranked by BM25 improved every budget at both model sizes on RepoBench, and
+both budgets tested on held-out CrossCodeEval. Shortening snippets or reducing them to signatures did
 not help, even at small budgets where we expected it to, and a model four times larger
-gained about the same from context. Most of the gain is available at small budgets: going from
-2,048 to 4,096 tokens adds 0.35 ES for nearly twice the context.
+gained a similar amount of ES from context. Most of the gain is available at small budgets: BM25 long at
+512 tokens already gives 2.2 of the 3.6 ES gained at 4,096.
 
-The selector did not beat a fixed choice, and the reason is instructive. The decision that
-matters is whether context will change the next line, not which context to use, and that
-depends on what the model already knows. Features of the repository and the retrieval
+The selector did not beat a fixed choice, and the reason is instructive. The first decision
+is whether context will improve the next line, and that likely depends on what the model
+already knows. Features of the repository and the retrieval
 predict it barely better than chance (AUC 0.54), and selectors built on them fall below the
-fixed strategies at every cost. A perfect version of that decision would gain 3.2 ES at a
+fixed strategies at every cost. A perfect gate on BM25 long at 4,096 tokens would gain 3.2 ES at a
 third of the tokens, so the opportunity is real.
 
 Future work follows from this. The most direct step is a no-context confidence feature, the
@@ -646,5 +656,147 @@ candidates, and the full sweep and selector on CrossCodeEval and on other model 
 \bibliographystyle{ieee}
 \bibliography{references}
 }
+
+%%%%%%%%% APPENDIX (not counted toward the page limit)
+\clearpage
+\onecolumn
+\appendix
+
+\section{Code and Data}
+
+The code, experiment configurations, frozen sample IDs, and analysis scripts are at
+\url{https://github.com/mdevhurt1/repo-aware-codegen}.
+
+\section{Qualitative Examples}
+\label{app:qualitative}
+
+These are the five worked examples of Section~\ref{sec:qualitative}, in full. Each compares
+BM25 long at $N=4096$ with no context on the 2,000 RepoBench \texttt{cross\_file\_first}
+examples; of the exact-match flips, 165 were fixed by the context and 41 misled by it. The
+examples were chosen by a fixed rule from the prediction files
+(\texttt{scripts/qualitative.py --budget 4096}). For each we show the last lines of the
+in-file code before the cursor, the target line, both predictions with their ES, and
+the retrieved line that explains the change.
+
+\subsection*{Fixed: \texttt{mplawner/hourlynews} (cross\_file\_first:2820)}
+File: \verb!main.py!. Last lines before the cursor:
+{\footnotesize
+\begin{verbatim}
+                                        host, host_voice, show_title, show_description)
+    else:
+        logger.info("No audio being generated")
+
+    # Generated Headlines
+\end{verbatim}
+}
+{\footnotesize\begin{itemize}\setlength{\itemsep}{0pt}
+\item Target:\\ \verb!headlines = generate_headlines(podcast_script, model_name, temperature, seed, key)!
+\item No context (ES 45):\\ \verb!headline_file = config.get('News', 'headline_file')!
+\item BM25 long, $N=4096$ (ES 100):\\ \verb!headlines = generate_headlines(podcast_script, model_name, temperature, seed, key)!
+\item Retrieved (rank 3 of 7, \verb!headline_generator.py!):
+\end{itemize}}
+{\footnotesize
+\begin{verbatim}
+def generate_headlines(podcast_script, model_name, temperature, seed, key):
+\end{verbatim}
+}
+Why: The rank-3 snippet, from \verb!headline_generator.py!, defines \verb!generate_headlines!, which the file and its imports never mention, and the model completed the line from it.
+
+\subsection*{Fixed: \texttt{ohadmata/shmessy} (cross\_file\_first:19)}
+File: \verb!src/shmessy/types/unix_timestamp.py!. Last lines before the cursor:
+{\footnotesize
+\begin{verbatim}
+            return value
+        if selected_resolution == TimestampResolution.MILLISECONDS:
+            return value / 1000
+        if selected_resolution == TimestampResolution.NANOSECONDS:
+            return value / 1000 / 1000
+\end{verbatim}
+}
+{\footnotesize\begin{itemize}\setlength{\itemsep}{0pt}
+\item Target:\\ \verb!def validate(self, data: ndarray) -> Optional[InferredField]:!
+\item No context (ES 27):\\ \verb!@staticmethod!
+\item BM25 long, $N=4096$ (ES 100):\\ \verb!def validate(self, data: ndarray) -> Optional[InferredField]:!
+\item Retrieved (rank 1 of 3, \verb!src/shmessy/types/base.py!):
+\end{itemize}}
+{\footnotesize
+\begin{verbatim}
+    def validate(self, data: ndarray) -> Optional[InferredField]:
+\end{verbatim}
+}
+Why: The rank-1 snippet, from \verb!src/shmessy/types/base.py!, contains the target line word for word, and the model copied it.
+
+\subsection*{Fixed: \texttt{jhejna/cpl} (cross\_file\_first:4065)}
+File: \verb!research/algs/off_policy_algorithm.py!. Last lines before the cursor:
+{\footnotesize
+\begin{verbatim}
+            queue.put(metrics)
+            # Timestamp it and add the ep idx (num ep - 1 so we start at zero.)
+            ts = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+            ep_len = len(current_ep["done"])
+            ep_filename = f"{ts}_{num_ep - 1}_{ep_len}.npz"
+\end{verbatim}
+}
+{\footnotesize\begin{itemize}\setlength{\itemsep}{0pt}
+\item Target:\\ \verb!storage.save_data(current_ep, os.path.join(storage_path, ep_filename))!
+\item No context (ES 73):\\ \verb!storage.save_episode(storage_path, ep_filename, current_ep)!
+\item BM25 long, $N=4096$ (ES 100):\\ \verb!storage.save_data(current_ep, os.path.join(storage_path, ep_filename))!
+\item Retrieved (rank 1 of 1, \verb!research/datasets/replay_buffer/buffer.py!):
+\end{itemize}}
+{\footnotesize
+\begin{verbatim}
+        storage.save_data(self.current_ep, os.path.join(self.storage_path, ep_filename))
+\end{verbatim}
+}
+Why: The rank-1 snippet, from \verb!research/datasets/replay_buffer/buffer.py!, uses \verb!save_data!, which the file and its imports never mention, and the model followed it to the target line.
+
+\subsection*{Misled: \texttt{multimodallearning/DG-TTA} (cross\_file\_first:2570)}
+File: \verb!dg_tta/run.py!. Last lines before the cursor:
+{\footnotesize
+\begin{verbatim}
+            save_base_path=results_dir,
+            label_mapping=label_mapping,
+            modifier_fn_module=modifier_fn_module,
+            device=device,
+        )
+\end{verbatim}
+}
+{\footnotesize\begin{itemize}\setlength{\itemsep}{0pt}
+\item Target:\\ \verb!if wandb_run_is_available():!
+\item No context (ES 100):\\ \verb!if wandb_run_is_available():!
+\item BM25 long, $N=4096$ (ES 45):\\ \verb!tta_main(**kwargs)!
+\item Retrieved (rank 1 of 1, \verb!dg_tta/tta/tta.py!):
+\end{itemize}}
+{\footnotesize
+\begin{verbatim}
+def tta_main(
+    run_name,
+\end{verbatim}
+}
+Why: The rank-1 snippet, from \verb!dg_tta/tta/tta.py!, defines \verb!tta_main!, and the model reached for it instead of the line it predicted correctly without context.
+
+\subsection*{Misled: \texttt{microsoft/Project-BayesDAG} (cross\_file\_first:6836)}
+File: \verb!src/causica/models/bayesdag/bayesdag.py!. Last lines before the cursor:
+{\footnotesize
+\begin{verbatim}
+        print(out)
+
+    def process_dataset(
+        self,
+\end{verbatim}
+}
+{\footnotesize\begin{itemize}\setlength{\itemsep}{0pt}
+\item Target:\\ \verb!dataset: Dataset,!
+\item No context (ES 100):\\ \verb!dataset: Dataset,!
+\item BM25 long, $N=4096$ (ES 57):\\ \verb!dataset: Union[Dataset, CausalDataset, SparseDataset],!
+\item Retrieved (rank 1 of 1, \verb!src/causica/preprocessing/data_processor.py!):
+\end{itemize}}
+{\footnotesize
+\begin{verbatim}
+        self, dataset: Union[Dataset, CausalDataset, SparseDataset]
+\end{verbatim}
+}
+Why: The rank-1 snippet, from \verb!src/causica/preprocessing/data_processor.py!, uses \verb!CausalDataset!, \verb!SparseDataset!, and the model followed it instead of the line it predicted correctly without context.
+
 
 \end{document}
