@@ -46,32 +46,26 @@ ENPM703, Group 2
 
 %%%%%%%%% ABSTRACT
 \begin{abstract}
-   Code completion models rely mainly on the current file, while functions, classes, and
-   variables are often defined across a repository. Cross-file context can improve
-   predictions, but large language models have limited context windows, and processing
-   additional code increases computational cost, so choosing context within a fixed token
-   budget is an important challenge. We study how cross-file retrieval and representation
-   strategies affect next-line prediction accuracy at budgets of 256 to 4,096 tokens, with
-   the model frozen, and then ask whether a lightweight classifier can choose the strategy
-   and budget for each completion. We evaluate DeepSeek-Coder-1.3B and 5.7B in 4-bit
-   quantization on RepoBench v1.1 and test the main finding on 500 held-out CrossCodeEval
-   Python examples. On 2,000 RepoBench examples with the 1.3B model, every evaluated
-   retrieval strategy improves on the no-context baseline at every budget. Whole snippets
-   ranked by BM25 perform best overall among methods without access to the gold snippet,
-   raising edit similarity (ES) by 3.60 points (95\% CI $[2.79, 4.43]$) and exact match
-   from 15.8\% to 22.0\% at 4,096 tokens, at twice the median generation time (0.51\,s
-   against 0.26\,s). On CrossCodeEval, BM25 long gains 5.91 ES points at 512 tokens.
-   Neither shorter snippets nor signature maps consistently outperform whole snippets, and
-   the 5.7B model's ES gain from context is close to the 1.3B model's on the same 500
-   RepoBench examples. The adaptive selectors do not outperform the fixed strategies.
-   Context improves ES on only about half of the examples, and seven features computed
-   before generation barely predict which examples benefit (AUC 0.54). As a result, every
-   trained selector falls below the accuracy-cost trade-off curve reached by the fixed
-   strategies. A perfect gate that selects BM25 long at 4,096 tokens only when it improves
-   the prediction would reach 68.3 ES at approximately one-third of the context tokens used
-   by the best fixed strategy. These results suggest that adaptive context selection
-   requires a stronger predictive signal than the surface-level repository and retrieval
-   features evaluated in this study.
+   Code completion models mostly see the file being edited, yet the functions and classes a
+   line needs are often defined elsewhere in the project. Adding code from other files can
+   help, but a model reads only a limited amount of text at once, and extra input makes each
+   prediction slower. For small models that run on local hardware, we ask two questions: what
+   should fill a fixed budget of 256 to 4,096 tokens of extra code, and can a simple
+   classifier decide, for each completion, what context to add and how much? We test
+   DeepSeek-Coder at 1.3B and 5.7B parameters on predicting the next line of Python code in
+   RepoBench, and check the main result on a second benchmark, CrossCodeEval.
+   Context from other files helped at every budget. The simplest approach worked best: whole
+   code snippets, ranked by the words they share with the lines before the cursor (BM25). On
+   2,000 RepoBench examples with the 1.3B model at 4,096 tokens, it raised the share of exactly correct lines
+   from 15.8\% to 22.0\% and edit similarity, a 0--100 score of how close a prediction is to
+   the correct line, by 3.6 points, while doubling generation time. On CrossCodeEval it
+   raised edit similarity by 5.9 points. Shortened snippets and summaries of function
+   signatures did not beat whole snippets, and the larger model's edit-similarity gain was
+   close to the smaller model's. The classifiers failed: context helps only about half of
+   the examples, and what is known before generation predicts which half barely better than
+   chance. A perfect chooser would beat every fixed strategy with about a third of the
+   context, so adaptive selection could pay off, given a stronger signal than the simple
+   features we tested.
 \end{abstract}
 
 %%%%%%%%% BODY TEXT
