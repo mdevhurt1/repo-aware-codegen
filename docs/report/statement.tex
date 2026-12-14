@@ -41,21 +41,20 @@ AI-assisted commits carry a \texttt{Co-Authored-By} trailer naming the tool.
   analysis and figure scripts, the rewritten \texttt{fill\_to\_cutoff} speedup, and the
   selector policy-evaluation harness. \emph{Tests}: most unit tests for the loader, metrics,
   statistics, prompt, model loading and runner, around functions written by hand.
-  \emph{Review and debugging}: reviews of team pull requests, a merge-conflict resolution,
+  \emph{Review and debugging}: team pull-request reviews, a merge-conflict resolution,
   and fixes such as BM25 scoring of empty candidates. \emph{Literature}: summaries of RepoFuse,
-  Repoformer and ProCC, and checking reference metadata against arXiv pages.
-  \emph{Report writing}: setting the team's material in the LaTeX template, drafting the
-  results prose and abstract of the milestone report, and drafting initial sections of the report.
+  Repoformer and ProCC; reference metadata checked against arXiv.
+  \emph{Report writing}: LaTeX typesetting, the milestone report's results prose and
+  abstract, and first drafts of final-report sections.
 \item \textbf{ChatGPT} (OpenAI), used by Kenneth and Maria. \emph{Code and tests}: help with the
   code tokenizer, \texttt{fill\_to\_cutoff} and its Unicode truncation fix, BM25 long context
   assembly, the context-budget tests, \texttt{query\_text}/\texttt{rank} improvements, and
-  review of and improvements to BM25 short and the oracle with fallback retrieval; generating
-  unit, regression and integration tests. \todo{Ken: confirm whether AI tools were used
+  reviewing and improving BM25 short and the oracle with fallback retrieval; unit, regression
+  and integration tests. \todo{Ken: confirm whether AI tools were used
   for PRs \#32, \#36--\#38 and \#57--\#60, which have no trailer or AI\_USE.md row.}
-\item \textbf{Codex} (OpenAI; GPT-6.1 Sol), used by Maria. \emph{Code and tests}: helped extend 
-  the model-size comparisons across context budgets and methods, integrate the 5.7B signature results, 
-  and implement and run a reproducible CrossCodeEval evaluation with paired statistics and resource 
-  measurements; generating unit and regression tests.
+\item \textbf{Codex} (OpenAI; GPT-6.1 Sol), used by Maria. \emph{Code and tests}: extending the model-size
+  comparisons across budgets and methods, adding the 5.7B signature results, and a reproducible
+  CrossCodeEval run with paired statistics and resource use; unit and regression tests.
 \end{itemize}
 
 \subsection*{Team Contributions}
@@ -63,8 +62,8 @@ AI-assisted commits carry a \texttt{Co-Authored-By} trailer naming the tool.
 \textbf{Marcus Hurt.} The evaluation harness: RepoBench loader and the seeded
 500-example sample, EM/ES metrics checked against RepoBench's reference implementation,
 4-bit model loading with timed single-line generation, prompt construction, paired bootstrap
-and exact McNemar tests, and the experiment runner. Ran the pass-1 experiments on the 1.3B
-model and assembled the milestone report. Set the selector's evaluation criterion (ES against
+and exact McNemar tests, and the experiment runner. Ran pass 1 on the 1.3B model and assembled the
+milestone report. Set the selector's evaluation criterion (ES against
 tokens rather than label accuracy) and built the policy-evaluation harness; qualitative
 completion examples; reviewed and approved most team pull requests. Drafted the final report.
 
@@ -72,10 +71,9 @@ completion examples; reviewed and approved most team pull requests. Drafted the 
 the BM25-short and oracle context methods, including the oracle with fallback retrieval.
 Ran the DeepSeek-Coder-5.7B experiments, including signature maps, and built the
 1.3B-versus-5.7B comparison (paired ES gains with bootstrap intervals, EM, generation time,
-GPU memory). Co-author of the milestone report and its reviewer. Reviewed evaluation harnesses 
-and qualitative completions pull requests. Owns the CrossCodeEval transfer run. Wrote the first 
-draft of the final project presentation. Presented Pass 1 methodology and results. Co-author of final 
-report and its reviewer.
+GPU memory). Owns the CrossCodeEval transfer run. Reviewed the evaluation-harness and
+qualitative-completion pull requests. Co-author and reviewer of the milestone and final reports.
+Drafted the final presentation and presented the pass-1 methods and results.
 
 \textbf{Kenneth Sutter.} Code-aware tokenization and budget filling (\texttt{fill\_to\_cutoff},
 with Unicode-safe truncation), BM25-long context assembly, token-budgeted signature maps with
@@ -85,14 +83,12 @@ dataset assembly with repository-grouped folds, the feature cache and signal tab
 logistic-regression and boosted-tree training, and the dataset statistics tables. Reviewed the
 metrics, statistics and prompt pull requests. \todo{Ken: confirm, add report writing.}
 
-\textbf{Aditi Thangavelu.} Development of the research background, motivation, problem statement, 
- and research objectives. Contributed to the preparation and organization of the mid-project milestone 
- report. Conducted a review of existing code completion and context retrieval approaches, comparing prior 
- methodologies and identifying distinctions from the proposed approach. Developed the abstract, introduction, 
- and related work sections of the final paper, incorporating experimental findings and discussing trade-offs 
- between prediction accuracy, context token usage, and computational efficiency. Prepared presentation materials 
- covering the research background, objectives, and project novelty. All contributions were completed outside the 
- GitHub repository.
+\textbf{Aditi Thangavelu.} The research background, motivation, problem statement and
+objectives. Helped prepare and organize the milestone report. Reviewed prior code completion and
+context retrieval approaches and how ours differs from them. Wrote the abstract, introduction and
+related work of the final report, incorporating the experimental findings and the trade-offs
+between accuracy, context tokens and compute. Prepared presentation materials on the background,
+objectives and novelty. All contributions were made outside the GitHub repository.
 
 \subsection*{Verification}
 
@@ -100,15 +96,12 @@ After the initial commit, every change reached \texttt{main} through a pull requ
 by another member, and CI runs \texttt{ruff} and \texttt{pytest} (451 tests pass on
 \texttt{main}). AI-written code was read, tested and often rewritten: for example, the
 review flagged that \texttt{sample\_ids} reseeded the global random generator. We checked EM and ES
-against RepoBench's own \texttt{metrics.py}, and the tokenizer against the real DeepSeek
-tokenizer. Results were checked by reproduction. A repeated $N=512$ run gave identical
-predictions on all 500 examples. A full rerun of the selector pipeline matched an earlier
-trial run on every number, and the policy evaluation is identical across runs. The
-selector dataset reproduces the label statistics reported in the milestone report. All results were 
-reproduced by other developers as well, as part of the team’s peer-review process. Figures and tables 
-were reviewed against each other to ensure data and visualized behaviors were consistent. Resulting report 
-assets were reviewed both standalone and within the project report LaTex document to ensure readability and 
-understandability. References and citations were checked against their arXiv pages.
+against RepoBench's own \texttt{metrics.py}, and the tokenizer against DeepSeek's own. Results were checked by reproduction: a repeated $N=512$ run gave identical
+predictions on all 500 examples, a full selector-pipeline rerun matched an earlier trial run
+on every number, and the policy evaluation is identical across runs. The
+selector dataset reproduces the milestone report's label statistics. Other members reproduced the
+results as part of peer review. We checked figures against tables for consistency, read each
+report asset alone and in the compiled report, and checked references against their arXiv pages.
 \todo{Team: add your own checks.}
 
 \end{document}

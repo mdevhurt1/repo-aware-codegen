@@ -48,67 +48,92 @@ ENPM703, Group 2
 \begin{abstract}
    Code completion models rely mainly on the current file, while functions, classes, and
    variables are often defined across a repository. Cross-file context can improve
-   predictions, but large language models have limited context windows and processing more
-   code costs more, so choosing context within a fixed token budget is an important
-   challenge. We study how cross-file retrieval and representation strategies affect
-   next-line prediction accuracy at budgets of 256 to 4,096 tokens, with the model frozen,
-   and then ask whether a cheap classifier can choose the strategy and budget for each
-   completion. We evaluate DeepSeek-Coder-1.3B and 5.7B in 4-bit quantization on RepoBench
-   v1.1 and test the main finding on held-out CrossCodeEval Python examples. On 2,000
-   RepoBench examples, every strategy improves on no context at every budget. Whole snippets
-   ranked by BM25 perform best among methods without access to the gold snippet, raising
-   edit similarity by 3.60 points (95\% CI $[2.79, 4.43]$) and exact match from 15.8\% to
-   22.0\% at 4,096 tokens, at twice the median generation time (0.51\,s against 0.26\,s);
-   on CrossCodeEval it gains 5.91 points at 512 tokens. Neither
-   shorter snippets nor signature maps beat them, and the 5.7B model's ES gain from context
-   is close to the 1.3B model's. The selector does not beat a fixed choice. Context improves
-   the line on only half of the examples, and seven features computed before generation
-   barely predict which half (AUC 0.54), so every selector we trained falls below the
-   trade-off curve that fixed strategies already reach. Knowing perfectly whether BM25 long at
-   4,096 tokens helps would gain 3.2 ES at a third of the tokens, but making it needs a stronger signal
-   than cheap surface features provide.
+   predictions, but large language models have limited context windows, and processing
+   additional code increases computational cost, so choosing context within a fixed token
+   budget is an important challenge. We study how cross-file retrieval and representation
+   strategies affect next-line prediction accuracy at budgets of 256 to 4,096 tokens, with
+   the model frozen, and then ask whether a lightweight classifier can choose the strategy
+   and budget for each completion. We evaluate DeepSeek-Coder-1.3B and 5.7B in 4-bit
+   quantization on RepoBench v1.1 and test the main finding on 500 held-out CrossCodeEval
+   Python examples. On 2,000 RepoBench examples with the 1.3B model, every evaluated
+   retrieval strategy improves on the no-context baseline at every budget. Whole snippets
+   ranked by BM25 perform best overall among methods without access to the gold snippet,
+   raising edit similarity (ES) by 3.60 points (95\% CI $[2.79, 4.43]$) and exact match
+   from 15.8\% to 22.0\% at 4,096 tokens, at twice the median generation time (0.51\,s
+   against 0.26\,s). On CrossCodeEval, BM25 long gains 5.91 ES points at 512 tokens.
+   Neither shorter snippets nor signature maps consistently outperform whole snippets, and
+   the 5.7B model's ES gain from context is close to the 1.3B model's on the same 500
+   RepoBench examples. The adaptive selectors do not outperform the fixed strategies.
+   Context improves ES on only about half of the examples, and seven features computed
+   before generation barely predict which examples benefit (AUC 0.54). As a result, every
+   trained selector falls below the accuracy-cost trade-off curve reached by the fixed
+   strategies. A perfect gate that selects BM25 long at 4,096 tokens only when it improves
+   the prediction would reach 68.3 ES at approximately one-third of the context tokens used
+   by the best fixed strategy. These results suggest that adaptive context selection
+   requires a stronger predictive signal than the surface-level repository and retrieval
+   features evaluated in this study.
 \end{abstract}
 
 %%%%%%%%% BODY TEXT
 \section{Introduction}
 
 Code completion models mostly see the open file, but real code calls functions and classes
-defined elsewhere in the repository. Adding cross-file context improves generation, but the
-context window has a limited budget, and every token of context adds latency and cost to
-each request. This matters most for small models that run locally, where both the window
-and the compute are reduced when compared to cloud-hosted services. Prior work either
-fine-tunes the code model to decide when to retrieve~\cite{wu2024repoformer} or learns online
-which retrieval perspective to use~\cite{tan2024procc}; we keep the model frozen and train a
-cheap offline classifier that picks both the method and the budget, on limited hardware.
+defined elsewhere in the repository. Adding cross-file context can improve generation, but
+the context window has a limited budget, and additional context adds latency and
+computational cost to each request. This matters most for small models that run locally,
+where both the available context window and computational resources may be limited compared
+to cloud-hosted services. Prior work has explored fine-tuning the code model to decide when
+to retrieve~\cite{wu2024repoformer} or learning online which retrieval perspective to
+use~\cite{tan2024procc}. We instead keep the model frozen and train a lightweight offline
+classifier that picks both the method and the budget, with a focus on limited hardware.
 
 Given a partially written Python source file, candidate code snippets from other files in the
 repository, and a budget of $N$ tokens, the solution must construct an input that lets a
 frozen pretrained language model predict the next line of code as accurately as possible. We
-ask two questions: what should fill a budget of $N$ tokens for a small model, and can a cheap
-classifier predict the best choice for each completion?
+ask two questions: what should fill a budget of $N$ tokens for a small model, and can a
+lightweight classifier predict the best choice for each completion?
 
-We answer them in two passes. In pass 1 we built an evaluation harness on
+The first question involves a trade-off between the breadth and depth of the context provided
+to the model. Shorter snippets and structured signatures can expose the model to information
+from more files within a small budget, while whole snippets preserve implementation details
+that may be necessary for predicting the next line. We initially expected shorter
+representations to perform better at smaller budgets and whole snippets to perform better as
+the budget increased. However, not every completion needs repository
+information, and unneeded context adds cost and can mislead the model. This motivates the second question: whether a selector can identify when
+context is useful and how much of it should be provided.
+
+We answer these questions in two passes. In pass 1, we built an evaluation harness on
 RepoBench~\cite{liu2023repobench} and ran DeepSeek-Coder~\cite{guo2024deepseekcoder} at 1.3B
-and 5.7B parameters, varying only the cross-file context: three ways of filling the budget
-(whole BM25-ranked snippets, shortened snippets, and signature maps) at five budgets from 256
-to 4,096 tokens. In pass 2 we used the per-example outcomes of pass 1 as labels and trained
+and 5.7B parameters in 4-bit quantization, varying only the cross-file context. We compare
+three ways of filling the budget (whole BM25-ranked snippets, shortened snippets, and
+signature maps) at five budgets from 256 to 4,096 tokens. A no-context baseline measures the
+benefit of adding repository information, while a gold-snippet oracle estimates the potential
+gain from improved retrieval. We evaluate each method using exact match (EM), edit similarity
+(ES), context tokens actually used, and generation time.
+
+In pass 2, we used the per-example outcomes of pass 1 as labels and trained
 logistic-regression and gradient-boosted selectors that choose a method and budget for each
-example from seven features computed before generation. We judge them by the accuracy they
-buy per token, against the fixed strategies. Finally, we repeated the main comparison on
-held-out CrossCodeEval~\cite{ding2023crosscodeeval} examples.
+example from seven features computed before generation. We evaluate the selectors with
+repository-grouped cross-validation, so no repository appears in both training and test sets. Finally, we repeated the main pass-1 comparison on held-out CrossCodeEval~\cite{ding2023crosscodeeval}
+examples to determine whether the findings extend beyond RepoBench.
 
 Our main findings are:
 \begin{itemize}
 \setlength{\itemsep}{0pt}
-\item Cross-file context helps at every budget and for both model sizes, and whole snippets
-  ranked by BM25 are the best fixed choice: $+3.60$ ES on RepoBench at 4,096 tokens and
-  $+5.91$ ES on CrossCodeEval at 512.
-\item Shorter snippets do not win at small budgets, and signature maps do not beat BM25. The 5.7B model is stronger without context, and its ES gain
-  from context is close to the 1.3B model's.
-\item The selectors do not beat the fixed strategies. Context improves the line on only half
-  of the examples and the features barely separate the two halves. A perfect gate on
-  \emph{whether} BM25 long at 4,096 helps would reach 68.3 ES at 1,069 tokens, against 65.2 at 3,326 for
-  the best fixed arm, and the per-example oracle 72.7 at 440.
+\item Cross-file context improves aggregate prediction accuracy at every evaluated budget and
+  for both model sizes. Whole snippets ranked by BM25 are the strongest fixed choice overall
+  without access to the gold snippet: $+3.60$ ES on RepoBench at 4,096 tokens and $+5.91$ ES
+  on CrossCodeEval at 512 tokens.
+\item Shorter snippets do not win at small budgets, and signature maps do not consistently
+  outperform BM25 long. The 5.7B model is stronger without context, but its ES gain from
+  context is close to the 1.3B model's. Most of the gain is available at smaller budgets,
+  with BM25 long at 512 tokens achieving 2.2 of the 3.6 ES points gained at 4,096 tokens.
+\item The adaptive selectors do not outperform the fixed strategies. Context improves ES on
+  only about half of the examples, and the seven pre-generation features barely separate the
+  examples that benefit from context from those that do not. A perfect gate on
+  \emph{whether} BM25 long at 4,096 tokens helps would reach 68.3 ES at 1,069 tokens, against
+  65.2 ES at 3,326 tokens for the best fixed arm, while the per-example oracle reaches 72.7 ES
+  at 440 tokens.
 \end{itemize}
 
 %-------------------------------------------------------------------------
@@ -116,11 +141,13 @@ Our main findings are:
 
 \textbf{Benchmarks.} RepoBench~\cite{liu2023repobench} evaluates repository-level
 completion in three tasks: retrieving the relevant cross-file snippet, completing the next
-line, and the two combined. Each example comes with candidate snippets from other files and
-the index of the one the next line actually uses (the \emph{gold} snippet).
-CrossCodeEval~\cite{ding2023crosscodeeval} builds examples that cannot be completed without
+line, and the two combined. Each example in the subset we use comes with candidate snippets
+from other files and the index of the one the next line actually uses (the \emph{gold}
+snippet). CrossCodeEval~\cite{ding2023crosscodeeval} builds examples designed to require
 cross-file context and ships retrieval results instead of a labeled candidate set. We use
-RepoBench for development because our oracle depends on the gold index, and CrossCodeEval as a held-out test of the main pass-1 result.
+RepoBench for development because the gold index allows us to compare standard retrieval
+methods against an oracle that prioritizes the known relevant snippet, and CrossCodeEval as a held-out
+test of the main pass-1 result.
 
 \textbf{What fills the context.} RepoCoder~\cite{zhang2023repocoder} showed that retrieving
 similar code from the repository, and retrieving again with the model's first draft as the
@@ -134,21 +161,29 @@ declarations and drops method bodies, with BM25 and three dense retrievers at bu
 to 8,192 tokens across five 6--9B models. They plot exact match against token cost and find
 the strategies close, with context length mattering most.
 Galimzyanov~\etal~\cite{galimzyanov2025practical} compare retrieval designs under compute
-budgets on code completion and bug localization; sparse BM25 with word-level splitting is
-the most effective and practical choice, well ahead of dense retrieval. Our first pass asks the same kind of question with a frozen 1.3B
-and 5.7B model at 256 to 4,096 tokens, which places our results in the small-model,
-small-budget corner of these studies. Its signature map is our version of RepoFuse's rationale
-context, written as \texttt{.pyi}-style stubs, and its findings agree with theirs: BM25 over
-whole snippets is hard to beat.
+budgets on code completion and bug localization and find sparse BM25 with word-level
+splitting to be an effective and practical choice compared with dense retrieval. Our first pass asks the same
+kind of question with frozen 1.3B and 5.7B models at 256 to 4,096 tokens, placing our results
+in the small-model, small-budget corner of these studies. Our signature map is a version of
+RepoFuse's rationale context, written as \texttt{.pyi}-style stubs, while BM25 long and short
+allow us to compare the effect of retaining whole snippets against fitting shorter
+representations from more files. We also report generation time and memory, since the target is
+limited hardware. Our
+findings support the effectiveness of BM25 over whole snippets, although we do not evaluate
+the fused representation used by RepoFuse or directly compare against dense retrieval.
 
 \textbf{Choosing context per example.} Repoformer~\cite{wu2024repoformer} observes that
 retrieval often fails to help and trains the code model itself, with self-supervised labels,
 to decide whether to retrieve before completing. ProCC~\cite{tan2024procc} runs a contextual
 bandit that picks among several retrieval perspectives per example and works with frozen
-models. Our second pass is closest to these, but differs in two ways. The selector is a
-separate, cheap classifier trained on seven features computed before generation, and the
-model stays frozen. It also chooses a budget as well as a method, and we judge it by
-edit similarity against tokens spent rather than by label accuracy.
+models. Both recognize that no single retrieval strategy suits every completion. Our second
+pass is closest to these approaches but differs in several ways. The selector is a
+separate, inexpensive offline classifier trained on seven features computed before
+generation, and the code generation model stays frozen. It also chooses a budget as well as a
+method, allowing it to select no context or a smaller budget when additional repository
+information is unlikely to help. We judge it by edit similarity against
+tokens spent rather than by label accuracy and compare its performance against the trade-off
+curve reached by fixed strategies.
 
 %-------------------------------------------------------------------------
 \section{Data}
@@ -665,23 +700,21 @@ For a small, frozen code model with a budget of 256 to 4,096 tokens, the simples
 the best: whole snippets ranked by BM25 improved every budget at both model sizes on RepoBench, and
 both budgets tested on held-out CrossCodeEval. Shortening snippets or reducing them to signatures did
 not help, even at small budgets where we expected it to, and a model four times larger
-gained a similar amount of ES from context. Most of the gain is available at small budgets: BM25 long at
-512 tokens already gives 2.2 of the 3.6 ES gained at 4,096.
+gained a similar amount of ES from context.
 
-The selector did not beat a fixed choice, and the reason is instructive. The first decision
+The selector did not beat a fixed choice. The first decision
 is whether context will improve the next line, and that likely depends on what the model
-already knows. Features of the repository and the retrieval
-predict it barely better than chance (AUC 0.54), and selectors built on them fall below the
-fixed strategies at every cost. A perfect gate on BM25 long at 4,096 tokens would gain 3.2 ES at a
-third of the tokens, so the opportunity is real.
+already knows. Repository and retrieval features predict it barely
+better than chance (AUC 0.54), and selectors built on them fall below the
+fixed strategies at every cost. A perfect gate would gain 3.2 ES at a third of the
+tokens, so the opportunity is real.
 
-Future work follows from this. The most direct step is a no-context confidence feature, the
+The most direct next step is a no-context confidence feature, the
 model's own probability for its first draft, which costs one short generation and measures
 exactly what our features miss; with it, a multilayer perceptron selector over UniXcoder
 embeddings of the prefix and top candidate, which we designed but did not build, becomes
 worth training. Beyond that: dense retrieval over the whole repository rather than the
-supplied candidates, import resolution with tree-sitter as a structural source of
-candidates, and the full sweep and selector on CrossCodeEval and on other model families.
+supplied candidates, tree-sitter import resolution as a structural source of candidates, and the full sweep and selector on CrossCodeEval and other model families.
 
 {\small
 \bibliographystyle{ieee}
