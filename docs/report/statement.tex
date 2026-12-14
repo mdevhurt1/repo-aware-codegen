@@ -52,6 +52,10 @@ AI-assisted commits carry a \texttt{Co-Authored-By} trailer naming the tool.
   review of and improvements to BM25 short and the oracle with fallback retrieval; generating
   unit, regression and integration tests. \todo{Ken: confirm whether AI tools were used
   for PRs \#32, \#36--\#38 and \#57--\#60, which have no trailer or AI\_USE.md row.}
+\item \textbf{Codex} (OpenAI; GPT-6.1 Sol), used by Maria. \emph{Code and tests}: helped extend 
+  the model-size comparisons across context budgets and methods, integrate the 5.7B signature results, 
+  and implement and run a reproducible CrossCodeEval evaluation with paired statistics and resource 
+  measurements; generating unit and regression tests.
 \end{itemize}
 
 \subsection*{Team Contributions}
@@ -68,8 +72,10 @@ completion examples; reviewed and approved most team pull requests. Drafted the 
 the BM25-short and oracle context methods, including the oracle with fallback retrieval.
 Ran the DeepSeek-Coder-5.7B experiments, including signature maps, and built the
 1.3B-versus-5.7B comparison (paired ES gains with bootstrap intervals, EM, generation time,
-GPU memory). Co-author of the milestone report and its reviewer; reviewed early harness pull
-requests. Owns the CrossCodeEval transfer run. \todo{Maria: confirm, add report writing.}
+GPU memory). Co-author of the milestone report and its reviewer. Reviewed evaluation harnesses 
+and qualitative completions pull requests. Owns the CrossCodeEval transfer run. Wrote the first 
+draft of the final project presentation. Presented Pass 1 methodology and results. Co-author of final 
+report and its reviewer.
 
 \textbf{Kenneth Sutter.} Code-aware tokenization and budget filling (\texttt{fill\_to\_cutoff},
 with Unicode-safe truncation), BM25-long context assembly, token-budgeted signature maps with
@@ -79,8 +85,14 @@ dataset assembly with repository-grouped folds, the feature cache and signal tab
 logistic-regression and boosted-tree training, and the dataset statistics tables. Reviewed the
 metrics, statistics and prompt pull requests. \todo{Ken: confirm, add report writing.}
 
-\textbf{Aditi Thangavelu.} \todo{Aditi: describe your intellectual and technical
-contributions. Nothing in the repository record (commits, PRs, issues, reviews) is under your account, so please include work done outside it.}
+\textbf{Aditi Thangavelu.} Development of the research background, motivation, problem statement, 
+ and research objectives. Contributed to the preparation and organization of the mid-project milestone 
+ report. Conducted a review of existing code completion and context retrieval approaches, comparing prior 
+ methodologies and identifying distinctions from the proposed approach. Developed the abstract, introduction, 
+ and related work sections of the final paper, incorporating experimental findings and discussing trade-offs 
+ between prediction accuracy, context token usage, and computational efficiency. Prepared presentation materials 
+ covering the research background, objectives, and project novelty. All contributions were completed outside the 
+ GitHub repository.
 
 \subsection*{Verification}
 
@@ -92,7 +104,11 @@ against RepoBench's own \texttt{metrics.py}, and the tokenizer against the real 
 tokenizer. Results were checked by reproduction. A repeated $N=512$ run gave identical
 predictions on all 500 examples. A full rerun of the selector pipeline matched an earlier
 trial run on every number, and the policy evaluation is identical across runs. The
-selector dataset reproduces the label statistics reported in the milestone report. References were checked against their arXiv pages.
+selector dataset reproduces the label statistics reported in the milestone report. All results were 
+reproduced by other developers as well, as part of the team’s peer-review process. Figures and tables 
+were reviewed against each other to ensure data and visualized behaviors were consistent. Resulting report 
+assets were reviewed both standalone and within the project report LaTex document to ensure readability and 
+understandability. References and citations were checked against their arXiv pages.
 \todo{Team: add your own checks.}
 
 \end{document}
