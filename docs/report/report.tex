@@ -376,11 +376,8 @@ runs.
 \subsection{Context Methods Across Budgets}
 \label{sec:pass1}
 
-We ran DeepSeek-Coder-1.3B in 4-bit on RepoBench's Python \texttt{cross\_file\_first} subset,
-using a frozen random sample of 500 examples and 2,000 examples that pool those 500 with 1,500
-more drawn without overlap. The budget curves (Figure~\ref{fig:curves}) use the 2,000. ES
-differences use a paired bootstrap (10,000 resamples) with 95\% intervals, and EM differences
-use an exact McNemar test with Holm correction across the methods at each budget. Repeating
+We ran DeepSeek-Coder-1.3B on the 2,000 RepoBench examples. Table~\ref{tab:pass1} gives the
+absolute scores and context tokens, and Figure~\ref{fig:curves} the paired gains. Repeating
 our first run at $N=512$ gave identical predictions on all 500 examples for each of the four
 methods checked, and a complete rerun of every RepoBench run in this paper, on the same machine,
 reproduced every prediction exactly.
@@ -393,6 +390,40 @@ reproduced every prediction exactly.
    bootstrap intervals.}
 \label{fig:curves}
 \end{figure}
+
+\begin{table}[t]
+\begin{center}
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{|ll|rrrrr|}
+\hline
+Method & & 256 & 512 & 1024 & 2048 & 4096 \\
+\hline\hline
+No context & ES & \multicolumn{5}{c|}{61.6} \\
+ & EM & \multicolumn{5}{c|}{15.8} \\
+\hline
+BM25 long & ES & 63.0 & 63.8 & 64.2 & 64.8 & \textbf{65.2} \\
+ & EM & 17.8 & 18.5 & 19.7 & 20.5 & \textbf{22.0} \\
+ & Tok. & 254 & 503 & 972 & 1,817 & 3,326 \\
+\hline
+BM25 short & ES & 62.8 & 63.6 & 63.6 & 63.6 & 63.5 \\
+ & EM & 17.9 & 18.5 & 19.0 & 19.0 & 18.9 \\
+ & Tok. & 249 & 449 & 739 & 1,042 & 1,199 \\
+\hline
+Signature map & ES & 62.6 & 63.0 & 63.2 & 63.7 & 63.6 \\
+ & EM & 17.2 & 17.5 & 17.9 & 19.1 & 19.1 \\
+ & Tok. & 195 & 371 & 669 & 1,086 & 1,459 \\
+\hline
+Oracle & ES & 64.0 & 64.9 & 65.4 & 65.7 & 65.9 \\
+ & EM & 19.2 & 20.1 & 20.6 & 21.9 & 22.7 \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Pass 1 with DeepSeek-Coder-1.3B on the 2,000 RepoBench examples, by budget $N$: ES,
+EM (\%), and mean context tokens used. The oracle uses the same tokens as BM25 long. Bold is
+the best method without the gold snippet.}
+\label{tab:pass1}
+\end{table}
 
 \textbf{Context helps at every budget.} Every method beats no context at every budget, on
 ES and on EM (Holm-corrected $p \le .007$).
