@@ -1,0 +1,107 @@
+% ENPM703 Group 2: AI Usage and Team Contributions Statement.
+% Submitted with the final report; at most one page.
+%
+% Build:  latexmk -pdf statement.tex
+%
+% DRAFT FOR TEAM REVIEW. Contributions below are drafted from the repository record
+% (merged PRs, commit authors and Co-Authored-By trailers, issue assignees, PR reviews,
+% and AI_USE.md) on GitHub mdevhurt1/repo-aware-codegen as of 2026-12-07. Each member
+% should correct their own paragraph and add work the repository does not show
+% (discussion, design, proposal and report writing, running experiments).
+
+\documentclass[10pt,letterpaper]{article}
+
+\usepackage{times}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{xcolor}
+\usepackage{enumitem}
+
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\setlist{nosep, leftmargin=1.2em}
+\pagestyle{empty}
+
+\begin{document}
+
+\begin{center}
+{\large\bfseries AI Usage and Team Contributions Statement}\\[2pt]
+Repository-Aware Code Completion --- ENPM703, Group 2
+\end{center}
+
+\subsection*{AI Usage}
+
+We used AI tools under the course's final-project policy. Every AI-assisted change is logged
+in \texttt{AI\_USE.md} in the repository (date, member, tool, what it produced, files), and
+AI-assisted commits carry a \texttt{Co-Authored-By} trailer naming the tool.
+\begin{itemize}
+\item \textbf{Claude Code} (Anthropic; Claude Opus 5.5 and Claude Fable 5.1), used by Marcus.
+  \emph{Code generation}: the repository skeleton and contract tests, the experiment queue and
+  analysis and figure scripts, the rewritten \texttt{fill\_to\_cutoff} speedup, and the
+  selector policy-evaluation harness. \emph{Tests}: most unit tests for the loader, metrics,
+  statistics, prompt, model loading and runner, around functions written by hand.
+  \emph{Review and debugging}: team pull-request reviews, a merge-conflict resolution,
+  and fixes such as BM25 scoring of empty candidates. \emph{Literature}: summaries of RepoFuse,
+  Repoformer and ProCC; reference metadata checked against arXiv.
+  \emph{Report writing}: LaTeX typesetting, the milestone report's results prose and
+  abstract, and first drafts of final-report sections.
+\item \textbf{ChatGPT} (OpenAI), used by Kenneth and Maria. \emph{Code and tests}: help with the
+  code tokenizer, \texttt{fill\_to\_cutoff} and its Unicode truncation fix, BM25 long context
+  assembly, the context-budget tests, \texttt{query\_text}/\texttt{rank} improvements,
+  token signature maps, token counting, the grouped LR and boosted-tree selectors, and reviewing
+  and improving BM25 short and the oracle with fallback retrieval; unit, regression and integration tests.
+\item \textbf{Codex} (OpenAI; GPT-6.1 Sol), used by Maria. \emph{Code and tests}: extending the model-size
+  comparisons across budgets and methods, adding the 5.7B signature results, and a reproducible
+  CrossCodeEval run with paired statistics and resource use; unit and regression tests.
+\end{itemize}
+
+\subsection*{Team Contributions}
+
+\textbf{Marcus Hurt.} The evaluation harness: RepoBench loader and the seeded
+500-example sample, EM/ES metrics checked against RepoBench's reference implementation,
+4-bit model loading with timed single-line generation, prompt construction, paired bootstrap
+and exact McNemar tests, and the experiment runner. Ran pass 1 on the 1.3B model and assembled the
+milestone report. Set the selector's evaluation criterion (ES against
+tokens rather than label accuracy) and built the policy-evaluation harness; qualitative
+completion examples; reviewed and approved most team pull requests. Drafted the final report.
+
+\textbf{Maria Vilanova Garcia.} BM25 ranking (query construction and candidate scoring), and
+the BM25-short and oracle context methods, including the oracle with fallback retrieval.
+Ran the DeepSeek-Coder-5.7B experiments, including signature maps, and built the
+1.3B-versus-5.7B comparison (paired ES gains with bootstrap intervals, EM, generation time,
+GPU memory). Owns the CrossCodeEval transfer run. Reviewed the evaluation-harness and
+qualitative-completion pull requests. Co-author and reviewer of the milestone and final reports.
+Drafted the final presentation and presented the pass-1 methods and results.
+
+\textbf{Kenneth Sutter.} Code-aware tokenization and budget filling (\texttt{fill\_to\_cutoff},
+with Unicode-safe truncation), BM25-long context assembly, token-budgeted signature maps with
+tree-sitter, centralized token counting, context tests at all five budgets, and the
+CrossCodeEval loader. Built most of the pass-2 selector: pre-generation features, dataset
+assembly with repository-grouped folds, feature cache and signal table, grouped
+logistic-regression and boosted-tree training, and dataset statistics tables. Reviewed the
+metrics, statistics and prompt PRs. Helped create the presentation and did all its video and
+audio editing.
+
+\textbf{Aditi Thangavelu.} The research background, motivation, problem statement and
+objectives. Helped prepare and organize the milestone report. Reviewed prior code completion and
+context retrieval approaches and how ours differs from them. Wrote the abstract, introduction and
+related work of the final report, incorporating the experimental findings and the trade-offs
+between accuracy, context tokens and compute. Prepared presentation materials on the background,
+objectives and novelty. All contributions were made outside the GitHub repository.
+
+\subsection*{Verification}
+
+After the initial commit, every change reached \texttt{main} through a pull request approved
+by another member, and CI runs \texttt{ruff} and \texttt{pytest} (451 tests pass on
+\texttt{main}). AI-written code was read, tested and often rewritten: e.g.,
+review flagged that \texttt{sample\_ids} reseeded the global random generator. We checked EM and ES
+against RepoBench's own \texttt{metrics.py}, and the tokenizer against DeepSeek's own.
+We also reproduced results: a repeated $N=512$ run gave identical
+predictions on all 500 examples, a full selector-pipeline rerun matched an earlier run
+on every number, and policy evaluation is identical across runs. The
+selector dataset reproduces the milestone report's label statistics. Other members reproduced the
+results in peer review. We checked figures against tables, each report asset alone and in the
+compiled report, and references against their arXiv pages.
+
+\end{document}

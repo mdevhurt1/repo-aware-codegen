@@ -18,7 +18,8 @@ This needs `latexmk` and a TeX Live install; on Ubuntu the packages are `texlive
 
 | File | What |
 |---|---|
-| `report.tex` | The report. The preamble follows the kit's `egpaper_final.tex` |
+| `report.tex` | The final report (6--8 pages). The preamble follows the kit's `egpaper_final.tex` |
+| `statement.tex` | The one-page AI Usage and Team Contributions Statement, submitted with the report; build it the same way |
 | `references.bib` | Bibliography; cite with `\cite{key}` |
 | `figures/` | Figures; `\includegraphics{name}` finds them here |
 | `cvpr.sty`, `ieee.bst` | Page style and reference style, copied unmodified from the CVPR 2017 author kit. Do not edit |
