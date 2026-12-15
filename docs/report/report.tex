@@ -61,25 +61,24 @@ ENPM703, Group 2
    the correct line, by 3.6 points, while doubling generation time. On CrossCodeEval it
    raised edit similarity by 5.9 points. Shortened snippets and summaries of function
    signatures did not beat whole snippets, and the larger model's edit-similarity gain was
-   close to the smaller model's. The classifiers failed: context helps only about half of
-   the examples, and what is known before generation predicts which half barely better than
-   chance. A perfect chooser would beat every fixed strategy with about a third of the
-   context, so adaptive selection could pay off, given a stronger signal than the simple
-   features we tested.
+   close to the smaller model's. Our classifier experiments showed that cross-file context benefits 
+   approximately half of the examples, but the simple pre-generation features we tested are not sufficient 
+   to reliably identify them. However, an ideal selector could outperform the best fixed strategy while using 
+   approximately one-third of its context tokens, highlighting the potential of adaptive selection with more informative features.
 \end{abstract}
 
 %%%%%%%%% BODY TEXT
 \section{Introduction}
 
-Code completion models mostly see the open file, but real code calls functions and classes
-defined elsewhere in the repository. Adding cross-file context can improve generation, but
-the context window has a limited budget, and additional context adds latency and
-computational cost to each request. This matters most for small models that run locally,
-where both the available context window and computational resources may be limited compared
-to cloud-hosted services. Prior work has explored fine-tuning the code model to decide when
-to retrieve~\cite{wu2024repoformer} or learning online which retrieval perspective to
-use~\cite{tan2024procc}. We instead keep the model frozen and train a lightweight offline
-classifier that picks both the method and the budget, with a focus on limited hardware.
+Modern software repositories distribute functionality across multiple source code files, 
+making the contents of a single file potentially insufficient for accurate code completion. 
+Adding cross-file context can improve generation, but the context window has a limited budget, 
+and additional context adds latency and computational cost to each request. This matters most 
+for small models that run locally, where both the available context window and computational 
+resources may be limited compared to cloud-hosted services. Prior work has explored fine-tuning 
+the code model to decide when to retrieve~\cite{wu2024repoformer} or learning online which 
+retrieval perspective to use~\cite{tan2024procc}. We instead keep the model frozen and train a 
+lightweight offline classifier that picks both the method and the budget, with a focus on limited hardware.
 
 Given a partially written Python source file, candidate code snippets from other files in the
 repository, and a budget of $N$ tokens, the solution must construct an input that lets a
@@ -366,23 +365,26 @@ next fold serves as validation for choosing hyperparameters, and the model is th
 all four training folds. Test outcomes never choose hyperparameters, the gate's context arm,
 feature scaling, or the token costs.
 
-\textbf{From classifier to policy.} A classifier gives a score $s_k$ (the log probability)
-for each arm $k$, and each arm has a cost $c_k$, its mean context tokens on the training
-folds. The policy picks
+\textbf{From classifier to policy.} We define a cost-aware policy in which each arm's
+classifier score $s_k$ (its log probability of being the preferred configuration) 
+is penalized by its expected cost $c_k$, measured as its mean context tokens used on 
+the training folds. The policy selects the arm that maximizes Equation (1).
 \begin{equation}
   k^\ast = \arg\max_k \; s_k - \lambda\, c_k .
 \end{equation}
-At $\lambda = 0$ this is the plain classifier. As $\lambda$ grows the policy shifts to cheaper
-arms, so sweeping $\lambda$ over 44 values from 0 to 1 traces a curve of mean ES against mean
-tokens used, on the held-out folds.
+The parameter $\lambda$ controls the trade-off between the prediction and its context cost.
+When $\lambda = 0$, the policy selects the classifier's highest scoring arm. Increasing $\lambda$
+makes the policy favor cheaper arms. We evaluated 44 parameter values from 0 to 1 on the held-out folds,
+obtaining an accuracy-cost trade-off curve of mean ES against mean tokens used.
 
-\textbf{What a selector must beat.} Each fixed arm is a single point on the same plane, and
-mixing two fixed arms at random reaches any point on the line between them without any
-information about the example. A selector is useful only if its curve rises above the upper
-convex hull of the fixed arms. We report three comparisons: the selector's ES at $\lambda = 0$
-against the best fixed arm (a paired bootstrap), its ES at a matched cost (the 503 tokens used
-by BM25 long at $N=512$, read off its curve), and its gap to the hull. The per-example oracle,
-which picks each example's best arm in hindsight, bounds what any selector could reach.
+\textbf{What a selector must beat.} Each fixed arm represents a point in the accuracy-cost plane. Randomly
+selecting between two fixed arms gives a point along the line connecting them, without needing any information
+about individual examples. The upper convex hull of the fixed arms represents the best trade-off that
+can be achieved using random combinations. An adaptive selector provides value only if its curve
+exceeds this hull. We evaluate and report three comparisons: the selector's ES at $\lambda = 0$ against the best fixed 
+arm (using a paired bootstrap), its ES at a matched cost of 503 tokens (corresponding to BM25 long at $N=512$), and
+the performance gap relative to the hull. A per-example oracle that selects each example's best arm in 
+hindsight provides an upper bound on the selector's potential.
 
 \textbf{Alternatives considered.} We designed, but did not build, a richer selector: a
 multilayer perceptron predicting the ES of all 16 arms by regression, with features from the
@@ -552,13 +554,13 @@ with lexically retrieved code captures most of the gain.
 \subsection{Selector}
 \label{sec:selector-results}
 
-\textbf{The features carry almost no signal.} Before training a selector, we asked whether
+\textbf{Pre-generation features were not very informative.} Before training a selector, we asked whether
 each feature separates the examples where context helps from those where it does not, using
 the same repository-grouped folds. Single features reach a held-out AUC of 0.48 to 0.52 (the
 best is the top BM25 score, 0.524), and logistic regression on all seven reaches $0.542 \pm
 0.012$ across folds. That is above chance, but far too weak to route examples well.
 
-\textbf{No selector beats a fixed arm.} Figure~\ref{fig:selector} and
+\textbf{Effect on adaptive selector performance.} Figure~\ref{fig:selector} and
 Table~\ref{tab:selector} show the selectors on the plane of mean ES against mean context
 tokens, pooled over the five held-out folds. The two arm classifiers predict no context for
 almost every example, since it is the plurality label and the features cannot overrule it;
@@ -570,22 +572,22 @@ matched cost of 503 tokens, both gates reach 62.3 ES against 63.8 for BM25 long 
 Along the whole $\lambda$ sweep, no selector rises above the hull, and the gate is below the
 best fixed arm in every one of the five folds.
 
-\textbf{The gates are not measurably better than chance.} A gate that sends the same fraction of
+\textbf{Comparison against random selection.} A gate that sends the same fraction of
 examples to context at random, with no features at all, scores 0.34 $[-0.07, +0.74]$ ES
 lower than the GBT gate and 0.28 $[-0.15, +0.69]$ lower than the LR gate: the features do
 not measurably improve on a coin flip. We also tried, in hindsight, every other fixed arm as
 the gate's context arm; the best case, the LR gate with BM25 long at $N=256$, is 0.30 ES above
 the hull. Choosing the arm on test results makes that an upper bound, not a result.
 
-\textbf{What a selector would need.} The ceiling is high. A perfect gate, which knows for
-each example whether BM25 long at $N=4096$ beats no context and uses it only then,
-would reach 68.3 ES at 1,069 tokens: 3.2 ES above the best fixed arm at a third of its cost.
-The per-example oracle reaches 72.7 at 440 tokens. The \emph{whether} decision alone
-recovers 3.2 of the oracle's 7.6 ES of headroom at a third of the cost; the rest needs a
-per-example choice of method and budget too. Our features cannot make even the first
-decision. They describe the repository and the retrieval, but not whether the model is
-already confident in the next line, which we suspect is what decides whether context can
-change it.
+\textbf{Adaptive selection still has potential.} A perfect gate that identifies when BM25 long at 
+$N=4096$ improves accuracy over no context, would achieve 68.3 ES using an average of 1,069 tokens,
+outperforming the best fixed strategy by 3.1 ES points at approximately one-third of its token cost.
+The per-example oracle shows further potential, achieving 72.7 ES with only 440 tokens. These results
+suggest that there could be significant potential improvement by accurately determining whether context
+is needed, with additional gains possible through adaptive selection of context method and budget.
+Although the repository and retrieval features we evaluated provide limited signal for this decision, they
+don't capture the model's confidence on its own predicted next line. Incorporating this confidence into the
+decision could be useful for improving the accuracy-cost trade-off.
 
 \begin{figure}[t]
 \begin{center}
@@ -679,7 +681,7 @@ not build dense retrieval. The oracle gives the gold snippet only on RepoBench.
 budgets; it confirms the main pass-1 finding but does not repeat the full sweep or the
 selector.
 
-\textbf{Selector.} Our features were limited to cheap quantities computed before generation,
+\textbf{Selector.} Our features were limited to inexpensive quantities computed before generation,
 and the selectors to logistic regression and gradient-boosted trees on 2,000 examples. The
 labels are dominated by ties, so the 16-way classification task is noisy. A null result
 for these features does not rule out a selector with access to the model's own confidence.
@@ -690,25 +692,26 @@ Timing and memory measurements come from one GPU and will differ on others.
 %-------------------------------------------------------------------------
 \section{Conclusion}
 
-For a small, frozen code model with a budget of 256 to 4,096 tokens, the simplest method was
-the best: whole snippets ranked by BM25 improved every budget at both model sizes on RepoBench, and
-both budgets tested on held-out CrossCodeEval. Shortening snippets or reducing them to signatures did
-not help, even at small budgets where we expected it to, and a model four times larger
-gained a similar amount of ES from context.
+For small, frozen code models with a budget of 256 to 4,096 tokens, the simplest method was
+the best. Whole snippets ranked by BM25 were the best fixed retrieval strategy overall, 
+improving completion accuracy across all evaluated budgets and model sizes on RepoBench. This 
+was also observed on held-out CrossCodeEval examples at both 512 and 4,096 tokens.
+In contrast to what we expected, longer representations were stronger over shortening snippets or reducing them to signatures, 
+even at smaller budgets; and a model four times larger gained a similar amount of ES from context.
 
-The selector did not beat a fixed choice. The first decision
-is whether context will improve the next line, and that likely depends on what the model
-already knows. Repository and retrieval features predict it barely
-better than chance (AUC 0.54), and selectors built on them fall below the
-fixed strategies at every cost. A perfect gate would gain 3.2 ES at a third of the
-tokens, so the opportunity is real.
+While our trained selectors did not outperform fixed strategies, our results show the potential of
+adaptive context selection. Repository and retrieval features provide limited signal (AUC 0.54),
+which suggests that the model's own confidence may be a more informative indicator of when context is
+beneficial. A perfect gate would improve ES by 3.1 points while using around one-third of the context tokens,
+motivating further investigation into better strategies.
 
 The most direct next step is a no-context confidence feature, the
 model's own probability for its first draft, which costs one short generation and measures
 exactly what our features miss; with it, a multilayer perceptron selector over UniXcoder
 embeddings of the prefix and top candidate, which we designed but did not build, becomes
 worth training. Beyond that: dense retrieval over the whole repository rather than the
-supplied candidates, tree-sitter import resolution as a structural source of candidates, and the full sweep and selector on CrossCodeEval and other model families.
+supplied candidates, tree-sitter import resolution as a structural source of candidates, 
+and the full sweep and selector on CrossCodeEval and other model families.
 
 {\small
 \bibliographystyle{ieee}
