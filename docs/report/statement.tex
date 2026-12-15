@@ -48,10 +48,9 @@ AI-assisted commits carry a \texttt{Co-Authored-By} trailer naming the tool.
   abstract, and first drafts of final-report sections.
 \item \textbf{ChatGPT} (OpenAI), used by Kenneth and Maria. \emph{Code and tests}: help with the
   code tokenizer, \texttt{fill\_to\_cutoff} and its Unicode truncation fix, BM25 long context
-  assembly, the context-budget tests, \texttt{query\_text}/\texttt{rank} improvements, and
-  reviewing and improving BM25 short and the oracle with fallback retrieval; unit, regression
-  and integration tests. \todo{Ken: confirm whether AI tools were used
-  for PRs \#32, \#36--\#38 and \#57--\#60, which have no trailer or AI\_USE.md row.}
+  assembly, the context-budget tests, \texttt{query\_text}/\texttt{rank} improvements,
+  token signature maps, token counting, the grouped LR and boosted-tree selectors, and reviewing
+  and improving BM25 short and the oracle with fallback retrieval; unit, regression and integration tests.
 \item \textbf{Codex} (OpenAI; GPT-6.1 Sol), used by Maria. \emph{Code and tests}: extending the model-size
   comparisons across budgets and methods, adding the 5.7B signature results, and a reproducible
   CrossCodeEval run with paired statistics and resource use; unit and regression tests.
@@ -77,11 +76,12 @@ Drafted the final presentation and presented the pass-1 methods and results.
 
 \textbf{Kenneth Sutter.} Code-aware tokenization and budget filling (\texttt{fill\_to\_cutoff},
 with Unicode-safe truncation), BM25-long context assembly, token-budgeted signature maps with
-tree-sitter, centralized token counting, context tests across all five budgets, and the
-CrossCodeEval loader. Built most of the pass-2 selector: pre-generation features, selector
-dataset assembly with repository-grouped folds, the feature cache and signal table, grouped
-logistic-regression and boosted-tree training, and the dataset statistics tables. Reviewed the
-metrics, statistics and prompt pull requests. \todo{Ken: confirm, add report writing.}
+tree-sitter, centralized token counting, context tests at all five budgets, and the
+CrossCodeEval loader. Built most of the pass-2 selector: pre-generation features, dataset
+assembly with repository-grouped folds, feature cache and signal table, grouped
+logistic-regression and boosted-tree training, and dataset statistics tables. Reviewed the
+metrics, statistics and prompt PRs. Helped create the presentation and did all its video and
+audio editing.
 
 \textbf{Aditi Thangavelu.} The research background, motivation, problem statement and
 objectives. Helped prepare and organize the milestone report. Reviewed prior code completion and
@@ -94,14 +94,14 @@ objectives and novelty. All contributions were made outside the GitHub repositor
 
 After the initial commit, every change reached \texttt{main} through a pull request approved
 by another member, and CI runs \texttt{ruff} and \texttt{pytest} (451 tests pass on
-\texttt{main}). AI-written code was read, tested and often rewritten: for example, the
+\texttt{main}). AI-written code was read, tested and often rewritten: e.g.,
 review flagged that \texttt{sample\_ids} reseeded the global random generator. We checked EM and ES
-against RepoBench's own \texttt{metrics.py}, and the tokenizer against DeepSeek's own. Results were checked by reproduction: a repeated $N=512$ run gave identical
-predictions on all 500 examples, a full selector-pipeline rerun matched an earlier trial run
-on every number, and the policy evaluation is identical across runs. The
+against RepoBench's own \texttt{metrics.py}, and the tokenizer against DeepSeek's own.
+We also reproduced results: a repeated $N=512$ run gave identical
+predictions on all 500 examples, a full selector-pipeline rerun matched an earlier run
+on every number, and policy evaluation is identical across runs. The
 selector dataset reproduces the milestone report's label statistics. Other members reproduced the
-results as part of peer review. We checked figures against tables for consistency, read each
-report asset alone and in the compiled report, and checked references against their arXiv pages.
-\todo{Team: add your own checks.}
+results in peer review. We checked figures against tables, each report asset alone and in the
+compiled report, and references against their arXiv pages.
 
 \end{document}
