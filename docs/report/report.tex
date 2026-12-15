@@ -46,25 +46,18 @@ ENPM703, Group 2
 
 %%%%%%%%% ABSTRACT
 \begin{abstract}
-   Code completion models mostly see the file being edited, yet the functions and classes a
-   line needs are often defined elsewhere in the project. Adding code from other files can
-   help, but a model reads only a limited amount of text at once, and extra input makes each
-   prediction slower. For small models that run on local hardware, we ask two questions: what
-   should fill a fixed budget of 256 to 4,096 tokens of extra code, and can a simple
-   classifier decide, for each completion, what context to add and how much? We test
-   DeepSeek-Coder at 1.3B and 5.7B parameters on predicting the next line of Python code in
-   RepoBench, and check the main result on a second benchmark, CrossCodeEval.
-   Context from other files helped at every budget. The simplest approach worked best: whole
-   code snippets, ranked by the words they share with the lines before the cursor (BM25). On
-   2,000 RepoBench examples with the 1.3B model at 4,096 tokens, it raised the share of exactly correct lines
-   from 15.8\% to 22.0\% and edit similarity, a 0--100 score of how close a prediction is to
-   the correct line, by 3.6 points, while doubling generation time. On CrossCodeEval it
-   raised edit similarity by 5.9 points. Shortened snippets and summaries of function
-   signatures did not beat whole snippets, and the larger model's edit-similarity gain was
-   close to the smaller model's. Our classifier experiments showed that cross-file context benefits 
-   approximately half of the examples, but the simple pre-generation features we tested are not sufficient 
-   to reliably identify them. However, an ideal selector could outperform the best fixed strategy while using 
-   approximately one-third of its context tokens, highlighting the potential of adaptive selection with more informative features.
+   Code completion models rely mainly on the current file, while functions, classes, and variables are often defined across 
+   a repository. Cross-file context can improve predictions, but introduces computational costs for small, locally deployed models.
+   We study which context representation strategies are most effective for next-line prediction  
+   at budgets of 256 to 4,096 tokens, and whether a lightweight classifier can adaptively 
+   select the optimal strategy and budget for each completion. Using frozen DeepSeek-Coder models at 1.3B and 5.7B parameters, we evaluate 
+   whole snippets, shortened snippets, and signature maps on RepoBench, with additional validation on CrossCodeEval. 
+   Every evaluated retrieval strategy improves on the no-context baseline at every budget. Whole snippets ranked by BM25 perform best 
+   overall, raising edit similarity (ES) by 3.60 points and exact match from 15.8\% to 22.0\% at 4,096 tokens on RepoBench, with a
+   5.9-point ES increase on CrossCodeEval. Shorter representations provided no consistent advantage, and both model sizes benefit
+   similarly from context. Although lightweight classifiers trained on pre-generation features did not outperform fixed strategies, 
+   an ideal selector achieved higher accuracy in hindsight using approximately one-third of the context tokens. These findings establish 
+   the effectiveness of simple lexical retrieval and motivate further investigation into adaptive context selection.
 \end{abstract}
 
 %%%%%%%%% BODY TEXT
@@ -339,26 +332,21 @@ next fold serves as validation for choosing hyperparameters, and the model is th
 all four training folds. Test outcomes never choose hyperparameters, the gate's context arm,
 feature scaling, or the token costs.
 
-\textbf{From classifier to policy.} We define a cost-aware policy in which each arm's
-classifier score $s_k$ (its log probability of being the preferred configuration) 
-is penalized by its expected cost $c_k$, measured as its mean context tokens used on 
-the training folds. The policy selects the arm that maximizes Equation (1).
+\textbf{From classifier to policy.} We define a cost-aware policy that penalizes each arm's
+classifier log probability (score) $s_k$ by its mean context token cost $c_k$, estimated from the
+training folds. The selected arm maximizes Equation (1).
 \begin{equation}
   k^\ast = \arg\max_k \; s_k - \lambda\, c_k .
 \end{equation}
-The parameter $\lambda$ controls the trade-off between the prediction and its context cost.
-When $\lambda = 0$, the policy selects the classifier's highest scoring arm. Increasing $\lambda$
-makes the policy favor cheaper arms. We evaluated 44 parameter values from 0 to 1 on the held-out folds,
-obtaining an accuracy-cost trade-off curve of mean ES against mean tokens used.
+The parameter $\lambda$ controls the trade-off: $\lambda = 0$ selects the highest-scoring arm, while larger
+values favor cheaper configurations. We evaluated 44 parameter values from 0 to 1 on held-out folds to
+construct an accuracy-cost trade-off curve.
 
-\textbf{What a selector must beat.} Each fixed arm represents a point in the accuracy-cost plane. Randomly
-selecting between two fixed arms gives a point along the line connecting them, without needing any information
-about individual examples. The upper convex hull of the fixed arms represents the best trade-off that
-can be achieved using random combinations. An adaptive selector provides value only if its curve
-exceeds this hull. We evaluate and report three comparisons: the selector's ES at $\lambda = 0$ against the best fixed 
-arm (using a paired bootstrap), its ES at a matched cost of 503 tokens (corresponding to BM25 long at $N=512$), and
-the performance gap relative to the hull. A per-example oracle that selects each example's best arm in 
-hindsight provides an upper bound on the selector's potential.
+\textbf{What a selector must beat.} The upper convex hull of fixed arms represents the best accuracy-cost
+trade-off achievable by random combinations of fixed strategies. An adaptive selector provides additional value
+if it exceeds the hull. We compare ES at $\lambda = 0$ against the best fixed arm using a paired bootstrap, 
+ES at a matched cost of 503 tokens (corresponding to BM25 long at $N=512$), and the gap to the hull.
+A per-example oracle provides a hindsight upper bound on the selector's potential benefit.
 
 \textbf{Alternatives considered.} We designed, but did not build, a richer selector: a
 multilayer perceptron predicting the ES of all 16 arms by regression, with features from the
