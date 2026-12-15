@@ -46,18 +46,18 @@ ENPM703, Group 2
 
 %%%%%%%%% ABSTRACT
 \begin{abstract}
-   Code completion models rely mainly on the current file, while functions, classes, and variables are often defined across 
-   a repository. Cross-file context can improve predictions, but introduces computational costs for small, locally deployed models.
-   We study which context representation strategies are most effective for next-line prediction  
-   at budgets of 256 to 4,096 tokens, and whether a lightweight classifier can adaptively 
-   select the optimal strategy and budget for each completion. Using frozen DeepSeek-Coder models at 1.3B and 5.7B parameters, we evaluate 
-   whole snippets, shortened snippets, and signature maps on RepoBench, with additional validation on CrossCodeEval. 
-   Every evaluated retrieval strategy improves on the no-context baseline at every budget. Whole snippets ranked by BM25 perform best 
-   overall, raising edit similarity (ES) by 3.60 points and exact match from 15.8\% to 22.0\% at 4,096 tokens on RepoBench, with a
-   5.9-point ES increase on CrossCodeEval. Shorter representations provided no consistent advantage, and both model sizes benefit
-   similarly from context. Although lightweight classifiers trained on pre-generation features did not outperform fixed strategies, 
-   an ideal selector achieved higher accuracy in hindsight using approximately one-third of the context tokens. These findings establish 
-   the effectiveness of simple lexical retrieval and motivate further investigation into adaptive context selection.
+   Code completion models rely mainly on the current file being edited, yet the functions, classes and variables that the next line may need are
+   often defined elsewhere in the project. Adding context from other files can improve predictions, but introduces computational costs for small models
+   running on local hardware. We study which context strategies are most effective for code completion  
+   at budgets of 256 to 4,096 tokens, and whether a lightweight classifier can select the optimal strategy and budget for each completion. 
+   We test DeepSeek-Coder models at 1.3B and 5.7B parameters on predicting the next line of Python code in RepoBench, and validate the result on CrossCodeEval.
+   Context from other files improved predictions at every budget. Whole snippets ranked by similarity to the most recently written code (BM25) 
+   performed best overall, raising correct-line similarity (edit similarity) by 3.60 points and the share of exactly correct lines (exact match) from 15.8\% to 22.0\% 
+   at 4,096 tokens on RepoBench, with a 5.9-point edit similarity increase on CrossCodeEval. 
+   Shortened snippets and signatures had no consistent advantage, and both model sizes benefit similarly from context. 
+   Although lightweight classifiers trained on simple pre-generation features did not outperform fixed strategies, 
+   an ideal selector could achieve higher accuracy in hindsight using approximately one-third of the context tokens, which motivates 
+   further investigation into adaptive context selection.
 \end{abstract}
 
 %%%%%%%%% BODY TEXT
