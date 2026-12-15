@@ -95,38 +95,24 @@ the budget increased. However, not every completion needs repository
 information, and unneeded context adds cost and can mislead the model. This motivates the second question: whether a selector can identify when
 context is useful and how much of it should be provided.
 
-We answer these questions in two passes. In pass 1, we built an evaluation harness on
-RepoBench~\cite{liu2023repobench} and ran DeepSeek-Coder~\cite{guo2024deepseekcoder} at 1.3B
-and 5.7B parameters in 4-bit quantization, varying only the cross-file context. We compare
-three ways of filling the budget (whole BM25-ranked snippets, shortened snippets, and
-signature maps) at five budgets from 256 to 4,096 tokens. A no-context baseline measures the
-benefit of adding repository information, while a gold-snippet oracle estimates the potential
-gain from improved retrieval. We evaluate each method using exact match (EM), edit similarity
-(ES), context tokens actually used, and generation time.
-
-In pass 2, we used the per-example outcomes of pass 1 as labels and trained
-logistic-regression and gradient-boosted selectors that choose a method and budget for each
-example from seven features computed before generation. We evaluate the selectors with
-repository-grouped cross-validation, so no repository appears in both training and test sets. Finally, we repeated the main pass-1 comparison on held-out CrossCodeEval~\cite{ding2023crosscodeeval}
-examples to determine whether the findings extend beyond RepoBench.
+We answer these questions in two passes. Pass 1 evaluated three context representations across
+five token budgets using frozen DeepSeek-Coder~\cite{guo2024deepseekcoder} models at 1.3B and
+5.7B parameters on RepoBench~\cite{liu2023repobench}. Pass 2 uses these per-example outcomes
+to train lightweight context selectors from seven pre-generation features, evaluated through
+repository-grouped cross-validation. We additionally validate the main pass-1 finding on held-out
+CrossCodeEval~\cite{ding2023crosscodeeval} examples.
 
 Our main findings are:
 \begin{itemize}
 \setlength{\itemsep}{0pt}
-\item Cross-file context improves aggregate prediction accuracy at every evaluated budget and
-  for both model sizes. Whole snippets ranked by BM25 are the strongest fixed choice overall
-  without access to the gold snippet: $+3.60$ ES on RepoBench at 4,096 tokens and $+5.91$ ES
-  on CrossCodeEval at 512 tokens.
-\item Shorter snippets do not win at small budgets, and signature maps do not consistently
-  outperform BM25 long. The 5.7B model is stronger without context, but its ES gain from
-  context is close to the 1.3B model's. Most of the gain is available at smaller budgets,
-  with BM25 long at 512 tokens achieving 2.2 of the 3.6 ES points gained at 4,096 tokens.
-\item The adaptive selectors do not outperform the fixed strategies. Context improves ES on
-  only about half of the examples, and the seven pre-generation features barely separate the
-  examples that benefit from context from those that do not. A perfect gate on
-  \emph{whether} BM25 long at 4,096 tokens helps would reach 68.3 ES at 1,069 tokens, against
-  65.2 ES at 3,326 tokens for the best fixed arm, while the per-example oracle reaches 72.7 ES
-  at 440 tokens.
+\item Cross-file context improves completion accuracy accross all evaluated budgets and model sizes.
+   BM25-ranked whole snippets are the strongest fixed retrieval strategy overall, achieving gains
+   of 3.60 ES on RepoBench and 5.91 ES on CrossCodeEval.
+\item Shortened snippets and signature maps do not outperform whole snippets at small budgets. Both
+   model sizes benefit similarly from context, with diminishing returns as the budget increases.
+\item Our trained adaptive selectors do not outperform fixed strategies, but hindsight-based selection
+   shows significant potential. A perfect gate achieves 68.3 ES at approximately one-third of the best
+   fixed strategy's token cost, while a per-example oracle reaches 72.7 ES at 440 tokens.
 \end{itemize}
 
 %-------------------------------------------------------------------------
@@ -142,28 +128,16 @@ RepoBench for development because the gold index allows us to compare standard r
 methods against an oracle that prioritizes the known relevant snippet, and CrossCodeEval as a held-out
 test of the main pass-1 result.
 
-\textbf{What fills the context.} RepoCoder~\cite{zhang2023repocoder} showed that retrieving
-similar code from the repository, and retrieving again with the model's first draft as the
-query, improves completion over in-file context alone. RepoFuse~\cite{liang2024repofuse}
-compares an ``analogy'' context of retrieved similar snippets with a ``rationale'' context of
-method, class, and package signatures. It truncates both to matched budgets from 256 to 4,096
-tokens on CrossCodeEval and finds that fusing them beats either alone. Its budget sweep covers
-one model, however, so how model size interacts with the budget is left unreported.
-Wu~\etal~\cite{wu2026chunking} cross four chunking strategies, including one that keeps
-declarations and drops method bodies, with BM25 and three dense retrievers at budgets of 2,048
-to 8,192 tokens across five 6--9B models. They plot exact match against token cost and find
-the strategies close, with context length mattering most.
-Galimzyanov~\etal~\cite{galimzyanov2025practical} compare retrieval designs under compute
-budgets on code completion and bug localization and find sparse BM25 with word-level
-splitting to be an effective and practical choice compared with dense retrieval. Our first pass asks the same
-kind of question with frozen 1.3B and 5.7B models at 256 to 4,096 tokens, placing our results
-in the small-model, small-budget corner of these studies. Our signature map is a version of
-RepoFuse's rationale context, written as \texttt{.pyi}-style stubs, while BM25 long and short
-allow us to compare the effect of retaining whole snippets against fitting shorter
-representations from more files. We also report generation time and memory, since the target is
-limited hardware. Our
-findings support the effectiveness of BM25 over whole snippets, although we do not evaluate
-the fused representation used by RepoFuse or directly compare against dense retrieval.
+\textbf{What fills the context.} RepoCoder~\cite{zhang2023repocoder} demonstrates the benefits
+of iterative cross-file retrieval, while RepoFuse~\cite{liang2024repofuse} finds that combining
+retrieved snippets with structural signatures improves completion under matched token budgets.
+Wu~\etal~\cite{wu2026chunking} compare chunking and retrieval strategies across larger models,
+finding that context length has a stronger effect than the chosen strategy. 
+Galimzyanov~\etal~\cite{galimzyanov2025practical} identify sparse BM25 retrieval as an effective
+alternative to dense retrieval under compute budget constraints. Our first pass is a similar study using
+smaller, frozen models and tighter token budgets, comparing whole snippets, shortened snippets and
+signature-based representations, while measuring generation time and memory consumption to consider
+limited hardware.
 
 \textbf{Choosing context per example.} Repoformer~\cite{wu2024repoformer} observes that
 retrieval often fails to help and trains the code model itself, with self-supervised labels,
